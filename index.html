@@ -50,6 +50,8 @@ input,select,textarea{font:inherit;width:100%;padding:10px;border:2px solid var(
 @keyframes pop{from{transform:scale(.96);opacity:.4}to{transform:none;opacity:1}}
 @media(prefers-reduced-motion:reduce){.stat{animation:none}}
 button.mn{padding:0 12px;margin-left:8px;font-size:20px;line-height:26px}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:30;padding:16px}
+.mdl{background:#fff;border-radius:16px;padding:20px;width:min(100%,360px);display:flex;flex-direction:column;gap:10px}.mdl h3,.mdl p{margin:0}.mdl button{width:100%}
 .price{font-weight:800;color:var(--red)}
 .qty{display:flex;align-items:center;gap:10px;flex:none}
 .qty button{width:40px;height:40px;padding:0;font-size:22px;border-radius:50%}
@@ -92,6 +94,18 @@ const money=v=>'R$ '+Number(v).toFixed(2).replace('.',',');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const total=its=>its.reduce((a,i)=>a+i.quantidade*i.preco_unitario,0);
 const hora=d=>new Date(d).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+const FP={dinheiro:'Dinheiro',pix:'Pix',debito:'Cartão de débito',credito:'Cartão de crédito'};
+function escolherPagamento(titulo,valor){
+  return new Promise(res=>{
+    const ov=document.createElement('div');ov.className='ov';
+    ov.innerHTML=`<div class="mdl" role="dialog" aria-modal="true" aria-label="Forma de pagamento"><h3>${esc(titulo)}</h3><p class="kpi">${money(valor)}</p><p>Como o cliente pagou?</p>`+Object.entries(FP).map(([k,v])=>`<button data-fp="${k}">${v}</button>`).join('')+'<button class="sec" data-fp="">Voltar</button></div>';
+    const tecla=e=>{if(e.key==='Escape')fim(null)};
+    const fim=v=>{document.removeEventListener('keydown',tecla);ov.remove();res(v)};
+    ov.onclick=e=>{const b=e.target.closest('button');if(b)fim(b.dataset.fp||null);else if(e.target===ov)fim(null)};
+    document.addEventListener('keydown',tecla);
+    document.body.appendChild(ov);ov.querySelector('button').focus();
+  });
+}
 const nm=n=>Number(n)===0?'Balcão':'Mesa '+n;
 const nav=h=>$('#nav').innerHTML=h;
 const foto=x=>x.foto_url?`<img class="ph" src="${esc(x.foto_url)}" alt="" loading="lazy">`:'';
@@ -177,11 +191,11 @@ async function staff(){
   const{data:{session}}=await sb.auth.getSession();
   if(!session)return login();
   const{data:me}=await sb.from('staff').select('*').maybeSingle();
-  nav('<button class="sec" data-go="caixa">Caixa</button><button class="sec" data-go="novo">Novo pedido</button>'+(me?.role==='admin'?'<button class="sec" data-go="produtos">Produtos</button><button class="sec" data-go="faturamento">Faturamento</button><button class="sec" data-go="qr">QR codes</button>':'')+'<button class="sec" data-go="sair">Sair</button>');
+  nav('<button class="sec" data-go="caixa">Caixa</button><button class="sec" data-go="novo">Novo pedido</button>'+(me?.role==='admin'?'<button class="sec" data-go="produtos">Produtos</button><button class="sec" data-go="faturamento">Faturamento</button><button class="sec" data-go="qr">QR codes</button><button class="sec" data-go="exportar">Exportar</button>':'')+'<button class="sec" data-go="sair">Sair</button>');
   $('#nav').onclick=e=>{const g=e.target.dataset.go;if(g==='sair')sb.auth.signOut().then(()=>location.reload());else if(g)show(g)};
   if(!me){app.innerHTML='<h2>Sem permissão</h2><p>Esse usuário não faz parte da equipe.</p>';return}
   let view='caixa';
-  const show=v=>{view=v;({caixa,novo:()=>novoPedido(()=>show('caixa')),produtos,faturamento,qr})[v]()};
+  const show=v=>{view=v;({caixa,novo:()=>novoPedido(()=>show('caixa')),produtos,faturamento,qr,exportar})[v]()};
   window.addMesa=n=>{view='novo';novoPedido(()=>show('caixa'),n)};
   sb.channel('pedidos').on('postgres_changes',{event:'*',schema:'public',table:'orders'},p=>{if(p.eventType==='INSERT')beep();if(view==='caixa')caixa()}).subscribe();
   setInterval(()=>{if(view==='caixa')caixa()},20000);
@@ -237,8 +251,23 @@ async function caixa(){
       }
     }
     if(a==='re')await imprimir(O[id],true);
-    if(a==='done'&&confirm('Concluir este pedido do balcão?')){const{error}=await sb.rpc('fechar_pedido',{p_order_id:id});if(error)toast(error.message)}
-    if(a==='pay'&&confirm('Fechar a conta desta mesa?'))await sb.rpc('fechar_mesa',{p_mesa_id:id});
+    if(a==='done'){
+      const forma=await escolherPagamento('Concluir pedido do balcão #'+O[id].numero,total(O[id].order_items));
+      if(forma){
+        const r=await sb.rpc('registrar_pagamento',{p_order_ids:[id],p_forma:forma});
+        if(r.error)toast(r.error.message);
+        else{const{error}=await sb.rpc('fechar_pedido',{p_order_id:id});if(error)toast(error.message)}
+      }
+    }
+    if(a==='pay'){
+      const os=mesas[id]||[];
+      const forma=await escolherPagamento('Fechar a conta · '+nm(os[0]?.mesas.numero),os.reduce((t,o)=>t+total(o.order_items),0));
+      if(forma){
+        const r=await sb.rpc('registrar_pagamento',{p_order_ids:os.map(o=>o.id),p_forma:forma});
+        if(r.error)toast(r.error.message);
+        else{const{error}=await sb.rpc('fechar_mesa',{p_mesa_id:id});if(error)toast(error.message)}
+      }
+    }
     caixa();
   };
 }
@@ -390,16 +419,17 @@ async function faturamento(){
     $('#res').innerHTML='<p>Carregando...</p>';
     let rows=[],from=0;
     for(;;){
-      const{data,error}=await sb.from('orders').select('id,pago_em,order_items(product_id,nome_produto,quantidade,preco_unitario)').eq('status','pago').gte('pago_em',de.toISOString()).lt('pago_em',ate.toISOString()).order('pago_em').range(from,from+999);
+      const{data,error}=await sb.from('orders').select('id,pago_em,forma_pagamento,order_items(product_id,nome_produto,quantidade,preco_unitario)').eq('status','pago').gte('pago_em',de.toISOString()).lt('pago_em',ate.toISOString()).order('pago_em').range(from,from+999);
       if(error)return toast(error.message);
       rows=rows.concat(data);if(data.length<1000)break;from+=1000;
     }
     const[{data:open},{data:pr},{data:cs}]=await Promise.all([sb.from('orders').select('order_items(quantidade,preco_unitario)').eq('status','aprovado'),sb.from('products').select('id,category_id'),sb.from('categories').select('id,nome')]);
     const cat=Object.fromEntries((pr||[]).map(x=>[x.id,x.category_id])),cn=Object.fromEntries((cs||[]).map(x=>[x.id,x.nome]));
-    const dia={},prod={},cats={};let fat=0;
+    const dia={},prod={},cats={},fp={};let fat=0;
     rows.forEach(o=>{
       const t=total(o.order_items),k=fmt(new Date(o.pago_em));fat+=t;
       dia[k]??={n:0,v:0};dia[k].n++;dia[k].v+=t;
+      const f=FP[o.forma_pagamento]||'Não informado';fp[f]??={n:0,v:0};fp[f].n++;fp[f].v+=t;
       o.order_items.forEach(i=>{
         const v=i.quantidade*i.preco_unitario,c=cn[cat[i.product_id]]||'Outros';
         prod[i.nome_produto]??={q:0,v:0};prod[i.nome_produto].q+=i.quantidade;prod[i.nome_produto].v+=v;
@@ -409,7 +439,7 @@ async function faturamento(){
     const aberto=(open||[]).reduce((a,o)=>a+total(o.order_items),0);
     const tb=(obj,t)=>`<h2>${t}</h2><div style="overflow-x:auto"><table><tr><th>${t==='Por categoria'?'Categoria':'Produto'}</th><th>Qtde</th><th>Total</th></tr>`+Object.entries(obj).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.q}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>';
     $('#res').innerHTML=`<div class="grid" style="margin-top:12px"><div class="card"><div class="mut">Faturamento (contas pagas)</div><div class="kpi">${money(fat)}</div></div><div class="card"><div class="mut">Pedidos pagos</div><div class="kpi">${rows.length}</div></div><div class="card"><div class="mut">Ticket médio por pedido</div><div class="kpi">${money(rows.length?fat/rows.length:0)}</div></div><div class="card"><div class="mut">Em aberto agora (mesas ainda não fechadas)</div><div class="kpi" style="color:var(--red)">${money(aberto)}</div></div></div>`+
-      (rows.length?`<h2>Por dia</h2><div style="overflow-x:auto"><table><tr><th>Dia</th><th>Pedidos</th><th>Total</th></tr>`+Object.entries(dia).sort().map(([k,x])=>`<tr><td>${k.split('-').reverse().join('/')}</td><td>${x.n}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>'+tb(cats,'Por categoria')+tb(prod,'Mais vendidos'):'<p>Nenhuma conta paga neste período.</p>');
+      (rows.length?`<h2>Por dia</h2><div style="overflow-x:auto"><table><tr><th>Dia</th><th>Pedidos</th><th>Total</th></tr>`+Object.entries(dia).sort().map(([k,x])=>`<tr><td>${k.split('-').reverse().join('/')}</td><td>${x.n}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>'+'<h2>Por forma de pagamento</h2><div style="overflow-x:auto"><table><tr><th>Forma</th><th>Pedidos</th><th>Total</th></tr>'+Object.entries(fp).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.n}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>'+tb(cats,'Por categoria')+tb(prod,'Mais vendidos'):'<p>Nenhuma conta paga neste período.</p>');
   };
   app.oninput=null;
   app.onchange=null;
@@ -419,6 +449,39 @@ async function faturamento(){
     if(b.id==='ok')ver();
   };
   const hoje=new Date();set(hoje,hoje);ver();
+}
+
+async function exportar(){
+  const num=v=>Number(v||0).toFixed(2).replace('.',','),dh=d=>d?new Date(d).toLocaleString('pt-BR'):'';
+  const STATUS={pendente:'Pendente',aprovado:'Aprovado (conta aberta)',recusado:'Recusado',cancelado:'Cancelado',pago:'Pago'};
+  const csv=l=>'\ufeff'+l.map(r=>r.map(c=>{let t=String(c??'');if(/^[=+\-@\t\r]/.test(t))t="'"+t;return /[;"\n\r]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t}).join(';')).join('\r\n');
+  const baixar=(nome,texto)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([texto],{type:'text/csv;charset=utf-8'}));a.download=nome;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+  const hoje=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+  const buscar=async montar=>{let rows=[],from=0;for(;;){const{data,error}=await montar().range(from,from+499);if(error)throw error;rows=rows.concat(data);if(data.length<500)break;from+=500}return rows};
+  app.innerHTML='<h2>Exportar dados</h2><div class="card"><p>Baixe uma cópia dos seus dados em planilha (arquivo CSV, que abre no Excel e no Google Planilhas). Vale fazer de vez em quando, como backup.</p><h3>Vendas</h3><div class="row"><label>De <input type="date" id="xde" style="width:auto"></label><label>Até <input type="date" id="xate" style="width:auto"></label></div><p class="mut">Deixe as datas em branco para baixar todo o histórico. Cada linha é um item de um pedido.</p><button id="xv">Baixar vendas</button></div><div class="card"><h3>Produtos e estoque</h3><p class="mut">Cadastro completo, com categoria, preço, estoque atual e link da foto.</p><button id="xp">Baixar produtos</button></div>';
+  app.onclick=async e=>{
+    const b=e.target.closest('button');if(!b)return;
+    if(b.id!=='xv'&&b.id!=='xp')return;
+    b.disabled=true;
+    try{
+      if(b.id==='xv'){
+        const de=$('#xde').value?new Date($('#xde').value+'T00:00:00'):null,ate=$('#xate').value?new Date($('#xate').value+'T00:00:00'):null;
+        if((de&&isNaN(de))||(ate&&isNaN(ate))||(de&&ate&&ate<de)){toast('Confira as datas.');return}
+        if(ate)ate.setDate(ate.getDate()+1);
+        const ped=await buscar(()=>{let q=sb.from('orders').select('*,mesas(numero),order_items(*)');if(de)q=q.gte('criado_em',de.toISOString());if(ate)q=q.lt('criado_em',ate.toISOString());return q.order('criado_em')});
+        const linhas=[['Pedido','Data e hora','Mesa','Situação','Pago em','Forma de pagamento','Produto','Quantidade','Preço unitário (R$)','Total do item (R$)','Observação do item','Observação do pedido']];
+        ped.forEach(o=>o.order_items.forEach(i=>linhas.push([o.numero,dh(o.criado_em),nm(o.mesas?.numero),STATUS[o.status]||o.status,dh(o.pago_em),FP[o.forma_pagamento]||'',i.nome_produto,i.quantidade,num(i.preco_unitario),num(i.quantidade*i.preco_unitario),i.observacao||'',o.observacao||''])));
+        if(linhas.length===1){toast('Nenhuma venda nesse período.');return}
+        baixar('vendas-'+hoje()+'.csv',csv(linhas));toast('Planilha de vendas baixada ('+(linhas.length-1)+' linhas).');
+      }else{
+        const[pr,cs]=await Promise.all([buscar(()=>sb.from('products').select('*').order('nome')),buscar(()=>sb.from('categories').select('id,nome').order('nome'))]);
+        const cn=Object.fromEntries(cs.map(x=>[x.id,x.nome]));
+        const linhas=[['Produto','Categoria','Preço (R$)','Ativo','Controla estoque','Estoque atual','Descrição','Foto (link)']].concat(pr.map(x=>[x.nome,cn[x.category_id]||'',num(x.preco),x.ativo?'Sim':'Não',x.controla_estoque?'Sim':'Não',x.controla_estoque?x.estoque_atual:'',x.descricao||'',x.foto_url||'']));
+        baixar('produtos-'+hoje()+'.csv',csv(linhas));toast('Planilha de produtos baixada ('+pr.length+' produtos).');
+      }
+    }catch(err){toast('Não foi possível exportar: '+(err.message||err))}
+    finally{b.disabled=false}
+  };
 }
 
 async function qr(){
