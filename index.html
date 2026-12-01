@@ -140,6 +140,7 @@ async function staff(){
   if(!me){app.innerHTML='<h2>Sem permissão</h2><p>Esse usuário não faz parte da equipe.</p>';return}
   let view='caixa';
   const show=v=>{view=v;({caixa,novo:()=>novoPedido(()=>show('caixa')),produtos,faturamento,qr})[v]()};
+  window.addMesa=n=>{view='novo';novoPedido(()=>show('caixa'),n)};
   sb.channel('pedidos').on('postgres_changes',{event:'*',schema:'public',table:'orders'},p=>{if(p.eventType==='INSERT')beep();if(view==='caixa')caixa()}).subscribe();
   setInterval(()=>{if(view==='caixa')caixa()},20000);
   show('caixa');
@@ -167,9 +168,10 @@ async function caixa(){
     '<h2>Mesas com conta aberta</h2>'+
     (Object.keys(mesas).length?'<div class="grid">'+Object.entries(mesas).map(([mid,os])=>`<div class="card"><div class="row"><h3 style="margin:0">${nm(os[0].mesas.numero)}</h3><b style="margin-left:auto">${money(os.reduce((a,o)=>a+total(o.order_items),0))}</b></div>`+
       os.map(o=>`<div class="row"><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span><button class="sec" style="margin-left:auto;padding:4px 10px" data-a="re" data-id="${o.id}">Reimprimir</button></div>${lista(o)}`).join('')+
-      `<button class="yel" data-a="pay" data-id="${mid}">Fechar conta</button></div>`).join('')+'</div>':'<p>Nenhuma mesa com conta aberta.</p>');
+      `<div class="row"><button data-a="add" data-num="${os[0].mesas.numero}">Adicionar itens</button><button class="yel" data-a="pay" data-id="${mid}">Fechar conta</button></div></div>`).join('')+'</div>':'<p>Nenhuma mesa com conta aberta.</p>');
   app.onclick=async e=>{
     const b=e.target.closest('button');if(!b||!b.dataset.a)return;
+    if(b.dataset.a==='add')return window.addMesa(b.dataset.num);
     const{a,id}=b.dataset;b.disabled=true;
     if(a==='ok'){const{error}=await sb.rpc('aprovar_pedido',{p_order_id:id});if(error){toast(error.message);return caixa()}await imprimir(O[id])}
     if(a==='no'&&confirm('Recusar este pedido?'))await sb.rpc('recusar_pedido',{p_order_id:id});
@@ -181,11 +183,11 @@ async function caixa(){
 }
 
 /* ---------- Novo pedido lançado pelo caixa (mesa ou balcão) ---------- */
-async function novoPedido(onDone){
+async function novoPedido(onDone,mesaNum){
   const[m,c,p]=await Promise.all([sb.from('mesas').select('*').order('numero'),sb.from('categories').select('*').eq('ativo',true).order('ordem'),sb.from('products').select('*').eq('ativo',true).order('nome')]);
   if(m.error||c.error||p.error)return toast('Não foi possível carregar. Tente de novo.');
   const todas=m.data||[],balcao=todas.find(x=>Number(x.numero)===0),mesas=todas.filter(x=>Number(x.numero)!==0),prods=p.data||[],cart={};
-  let destino='',cliente='',obs='';
+  let destino=mesaNum!=null?(mesas.find(x=>Number(x.numero)===Number(mesaNum))?.token||''):'',cliente='',obs='';
   const ehBalcao=()=>!!balcao&&destino===balcao.token;
   const draw=()=>{
     const n=Object.values(cart).reduce((a,b)=>a+b,0),tot=prods.reduce((a,x)=>a+(cart[x.id]||0)*x.preco,0);
@@ -236,7 +238,7 @@ async function novoPedido(onDone){
 async function produtos(){
   const[c,p]=await Promise.all([sb.from('categories').select('*').order('ordem'),sb.from('products').select('*').order('nome')]);
   const cn=Object.fromEntries(c.data.map(x=>[x.id,x.nome]));const byId=Object.fromEntries(p.data.map(x=>[x.id,x]));let editId=null;
-  app.innerHTML=`<h2>Nova categoria</h2><div class="card"><div class="row"><input id="cn" maxlength="40" placeholder="Nome da categoria (ex.: Sobremesas)" style="flex:1;min-width:200px"><button id="addc">Adicionar categoria</button></div><p class="mut" style="margin:6px 0 0">Categorias atuais: ${c.data.length?c.data.map(x=>esc(x.nome)).join(', '):'nenhuma ainda'}</p></div><h2 id="ft">Novo produto</h2><div class="card"><div class="grid"><input id="n" placeholder="Nome"><select id="c">${c.data.map(x=>`<option value="${x.id}">${esc(x.nome)}</option>`).join('')}</select><input id="pr" type="number" step="0.01" min="0" placeholder="Preço (R$)"><input id="d" placeholder="Descrição (opcional)"></div><label class="row"><input id="ce" type="checkbox" style="width:auto"> Controlar estoque deste produto</label><div class="row"><button id="add">Adicionar produto</button><button class="sec" id="cancel" style="display:none">Cancelar</button></div></div>`+
+  app.innerHTML=`<h2 id="ft">Novo produto</h2><div class="card"><div class="grid"><input id="n" placeholder="Nome"><select id="c">${c.data.map(x=>`<option value="${x.id}">${esc(x.nome)}</option>`).join('')}</select><input id="pr" type="number" step="0.01" min="0" placeholder="Preço (R$)"><input id="d" placeholder="Descrição (opcional)"></div><label class="row"><input id="ce" type="checkbox" style="width:auto"> Controlar estoque deste produto</label><div class="row"><button id="add">Adicionar produto</button><button class="sec" id="cancel" style="display:none">Cancelar</button></div></div>`+
     '<h2>Produtos</h2><div style="overflow-x:auto"><table><tr><th>Produto</th><th>Categoria</th><th>Preço</th><th>Estoque</th><th>Ativo</th><th></th></tr>'+
     p.data.map(x=>`<tr><td>${esc(x.nome)}</td><td>${esc(cn[x.category_id])}</td><td><input type="number" step="0.01" min="0" value="${x.preco}" data-f="preco" data-id="${x.id}" style="width:100px"></td><td>${x.controla_estoque?`${x.estoque_atual} <button class="sec" style="padding:3px 10px" data-a="est" data-id="${x.id}">+ Entrada</button>`:'-'}</td><td><input type="checkbox" style="width:auto" data-f="ativo" data-id="${x.id}" ${x.ativo?'checked':''}></td><td><button class="sec" style="padding:3px 10px" data-a="edit" data-id="${x.id}">Editar</button></td></tr>`).join('')+'</table></div>';
   app.oninput=null;
@@ -253,15 +255,6 @@ async function produtos(){
       const campos={nome,preco,category_id:$('#c').value,descricao:$('#d').value.trim()||null,controla_estoque:$('#ce').checked};
       const{error}=editId?await sb.from('products').update(campos).eq('id',editId):await sb.from('products').insert(campos);
       if(error)return toast(error.message);toast(editId?'Produto atualizado.':'Produto adicionado.');produtos();
-    }
-    if(b.id==='addc'){
-      const nome=$('#cn').value.trim();
-      if(!nome)return toast('Digite o nome da categoria.');
-      if(c.data.some(x=>x.nome.trim().toLowerCase()===nome.toLowerCase()))return toast('Essa categoria já existe.');
-      const ordem=Math.max(0,...c.data.map(x=>Number(x.ordem)||0))+1;
-      const{error}=await sb.from('categories').insert({nome,ordem,ativo:true});
-      if(error)return toast(error.message);
-      toast('Categoria adicionada.');produtos();
     }
     if(b.id==='cancel')produtos();
     if(b.dataset.a==='edit'){
