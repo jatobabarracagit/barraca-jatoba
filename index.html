@@ -41,6 +41,14 @@ input,select,textarea{font:inherit;width:100%;padding:10px;border:2px solid var(
 .ph{width:84px;height:84px;object-fit:cover;border-radius:12px;flex:none;background:var(--line)}
 .it>div:not(.qty){flex:1;min-width:0}
 .th{width:40px;height:40px;object-fit:cover;border-radius:8px;vertical-align:middle;margin-right:8px}
+.stat{border-radius:16px;padding:22px 18px;text-align:center;border:3px solid var(--line);background:#fff;margin:14px 0;animation:pop .35s ease}
+.stat h2{margin:8px 0 4px;font-size:28px}.stat p{margin:4px 0}
+.stat .ic{width:64px;height:64px;line-height:64px;border-radius:50%;margin:0 auto;font-size:34px;font-weight:800;color:#fff;background:var(--mut)}
+.stat.wait{border-color:var(--yellow);background:#FFF8E1}.stat.wait .ic{background:var(--yellow);color:var(--ink)}
+.stat.ok{border-color:var(--leaf);background:#F0F8E8}.stat.ok .ic{background:var(--green)}
+.stat.no{border-color:var(--red);background:#FDECEC}.stat.no .ic{background:var(--red)}
+@keyframes pop{from{transform:scale(.96);opacity:.4}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){.stat{animation:none}}
 .price{font-weight:800;color:var(--red)}
 .qty{display:flex;align-items:center;gap:10px;flex:none}
 .qty button{width:40px;height:40px;padding:0;font-size:22px;border-radius:50%}
@@ -94,7 +102,32 @@ async function menu(token){
   if(!m.data){app.innerHTML='<h2>QR code inválido</h2><p>Peça ajuda a um atendente.</p>';return}
   $('#sub').textContent='Mesa '+m.data;
   const prods=p.data||[],cart={};
+  let seguir=null;const parar=()=>{clearInterval(seguir);seguir=null};
+  const MSG={
+    pendente:['wait','Pedido realizado com sucesso!','Aguardando o caixa confirmar o seu pedido.'],
+    aprovado:['ok','Pedido aceito!','O caixa confirmou o seu pedido.'],
+    preparando:['ok','Seu pedido está sendo preparado','Já já ele chega na sua mesa.'],
+    recusado:['no','Pedido não aceito','Chame um atendente para ajudar.'],
+    pago:['end','Pedido finalizado','Obrigado pela visita!']
+  };
+  const avisar=()=>{try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}beep()};
+  const acompanhar=(id,numero)=>{
+    parar();let atual='pendente';
+    const mostrar=st=>{
+      const m=MSG[st]||MSG.pendente;
+      app.innerHTML=`<div class="stat ${m[0]}" role="status" aria-live="polite"><div class="ic">${m[0]==='no'?'!':m[0]==='wait'?'…':'✔'}</div><h2>${m[1]}</h2><p><b>Pedido nº ${numero}</b></p><p>${m[2]}</p></div><button id="again">Fazer outro pedido</button>`;
+    };
+    const checar=async()=>{
+      const{data:st}=await sb.rpc('status_pedido',{p_token:token,p_pedido_id:id});
+      if(!st||st===atual)return;
+      atual=st;mostrar(st);avisar();
+      if(st==='recusado'||st==='pago')parar();
+    };
+    mostrar('pendente');
+    seguir=setInterval(checar,4000);
+  };
   const draw=()=>{
+    parar();
     $('#hero').style.display='block';
     const n=Object.values(cart).reduce((a,b)=>a+b,0),tot=prods.reduce((a,x)=>a+(cart[x.id]||0)*x.preco,0);
     app.innerHTML=(c.data||[]).map(cat=>{
@@ -122,7 +155,7 @@ async function menu(token){
       const{data,error}=await sb.rpc('criar_pedido',{p_token:token,p_observacao:$('#obs').value||null,p_itens:Object.entries(cart).map(([product_id,quantidade])=>({product_id,quantidade}))});
       if(error){toast('Não foi possível enviar. Tente de novo.');b.disabled=false;return}
       for(const k in cart)delete cart[k];
-      app.innerHTML=`<h2>Pedido enviado!</h2><p>Pedido nº ${data[0].pedido_numero}. O caixa vai confirmar e já já chega na sua mesa.</p><button id="again">Fazer outro pedido</button>`;
+      acompanhar(data[0].pedido_id,data[0].pedido_numero);
     }
   };
   draw();
@@ -165,14 +198,15 @@ async function caixa(){
   const pend=data.filter(o=>o.status==='pendente'),mesas={};
   const aprov=data.filter(o=>o.status==='aprovado'),bal=aprov.filter(o=>Number(o.mesas.numero)===0);
   aprov.filter(o=>Number(o.mesas.numero)!==0).forEach(o=>(mesas[o.mesa_id]??=[]).push(o));
+  const prep=o=>o.preparando_em?'<span class="tag" style="background:var(--leaf);color:#fff">Em preparo</span>':'<button style="padding:4px 10px" data-a="prep" data-id="'+o.id+'">Preparando pedido</button>';
   const lista=o=>'<ul>'+o.order_items.map(i=>`<li>${i.quantidade}x ${esc(i.nome_produto)}</li>`).join('')+'</ul>'+(o.observacao?`<p><i>Obs: ${esc(o.observacao)}</i></p>`:'');
   app.innerHTML=`<h2>Aguardando aprovação (${pend.length})</h2>`+
     (pend.length?'<div class="grid">'+pend.map(o=>`<div class="card new"><div class="row"><b>${nm(o.mesas.numero)}</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span></div>${lista(o)}<div class="row"><b>${money(total(o.order_items))}</b><button data-a="ok" data-id="${o.id}">Gerar pedido</button><button class="red" data-a="no" data-id="${o.id}">Recusar</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido novo.</p>')+
     `<h2>Pedidos do balcão (${bal.length})</h2>`+
-    (bal.length?'<div class="grid">'+bal.map(o=>`<div class="card"><div class="row"><b>Balcão</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span><b style="margin-left:auto">${money(total(o.order_items))}</b></div>${lista(o)}<div class="row"><button class="sec" data-a="re" data-id="${o.id}">Reimprimir</button><button class="yel" data-a="done" data-id="${o.id}">Concluir pedido</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido do balcão em andamento.</p>')+
+    (bal.length?'<div class="grid">'+bal.map(o=>`<div class="card"><div class="row"><b>Balcão</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span><b style="margin-left:auto">${money(total(o.order_items))}</b></div>${lista(o)}<div class="row">${prep(o)}<button class="sec" data-a="re" data-id="${o.id}">Reimprimir</button><button class="yel" data-a="done" data-id="${o.id}">Concluir pedido</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido do balcão em andamento.</p>')+
     '<h2>Mesas com conta aberta</h2>'+
     (Object.keys(mesas).length?'<div class="grid">'+Object.entries(mesas).map(([mid,os])=>`<div class="card"><div class="row"><h3 style="margin:0">${nm(os[0].mesas.numero)}</h3><b style="margin-left:auto">${money(os.reduce((a,o)=>a+total(o.order_items),0))}</b></div>`+
-      os.map(o=>`<div class="row"><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span><button class="sec" style="margin-left:auto;padding:4px 10px" data-a="re" data-id="${o.id}">Reimprimir</button></div>${lista(o)}`).join('')+
+      os.map(o=>`<div class="row"><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span>${prep(o)}<button class="sec" style="margin-left:auto;padding:4px 10px" data-a="re" data-id="${o.id}">Reimprimir</button></div>${lista(o)}`).join('')+
       `<div class="row"><button data-a="add" data-num="${os[0].mesas.numero}">Adicionar itens</button><button class="yel" data-a="pay" data-id="${mid}">Fechar conta</button></div></div>`).join('')+'</div>':'<p>Nenhuma mesa com conta aberta.</p>');
   app.onclick=async e=>{
     const b=e.target.closest('button');if(!b||!b.dataset.a)return;
@@ -180,6 +214,7 @@ async function caixa(){
     const{a,id}=b.dataset;b.disabled=true;
     if(a==='ok'){const{error}=await sb.rpc('aprovar_pedido',{p_order_id:id});if(error){toast(error.message);return caixa()}await imprimir(O[id])}
     if(a==='no'&&confirm('Recusar este pedido?'))await sb.rpc('recusar_pedido',{p_order_id:id});
+    if(a==='prep'){const{error}=await sb.rpc('marcar_preparando',{p_order_id:id});if(error)toast(error.message)}
     if(a==='re')await imprimir(O[id],true);
     if(a==='done'&&confirm('Concluir este pedido do balcão?')){const{error}=await sb.rpc('fechar_pedido',{p_order_id:id});if(error)toast(error.message)}
     if(a==='pay'&&confirm('Fechar a conta desta mesa?'))await sb.rpc('fechar_mesa',{p_mesa_id:id});
