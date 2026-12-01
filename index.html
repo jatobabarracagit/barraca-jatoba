@@ -49,6 +49,7 @@ input,select,textarea{font:inherit;width:100%;padding:10px;border:2px solid var(
 .stat.no{border-color:var(--red);background:#FDECEC}.stat.no .ic{background:var(--red)}
 @keyframes pop{from{transform:scale(.96);opacity:.4}to{transform:none;opacity:1}}
 @media(prefers-reduced-motion:reduce){.stat{animation:none}}
+button.mn{padding:0 12px;margin-left:8px;font-size:20px;line-height:26px}
 .price{font-weight:800;color:var(--red)}
 .qty{display:flex;align-items:center;gap:10px;flex:none}
 .qty button{width:40px;height:40px;padding:0;font-size:22px;border-radius:50%}
@@ -108,6 +109,7 @@ async function menu(token){
     aprovado:['ok','Pedido aceito!','O caixa confirmou o seu pedido.'],
     preparando:['ok','Seu pedido está sendo preparado','Já já ele chega na sua mesa.'],
     recusado:['no','Pedido não aceito','Chame um atendente para ajudar.'],
+    cancelado:['no','Pedido cancelado','Procure um atendente se tiver dúvidas.'],
     pago:['end','Pedido finalizado','Obrigado pela visita!']
   };
   const avisar=()=>{try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}beep()};
@@ -121,7 +123,7 @@ async function menu(token){
       const{data:st}=await sb.rpc('status_pedido',{p_token:token,p_pedido_id:id});
       if(!st||st===atual)return;
       atual=st;mostrar(st);avisar();
-      if(st==='recusado'||st==='pago')parar();
+      if(st==='recusado'||st==='pago'||st==='cancelado')parar();
     };
     mostrar('pendente');
     seguir=setInterval(checar,4000);
@@ -191,6 +193,12 @@ async function imprimir(o,segundaVia){
   if(!segundaVia)await sb.rpc('marcar_impresso',{p_order_id:o.id});
 }
 
+async function imprimirCancelamento(o,itens,titulo){
+  $('#print-area').innerHTML=`<div class="tk"><h2>Barraca Jatobá</h2><div class="big">${titulo}</div><div class="big">${nm(o.mesas.numero).toUpperCase()}</div><div>Pedido #${o.numero} - ${hora(new Date().toISOString())}</div><hr>`+
+    itens.map(i=>`<div><b>${i.quantidade}x</b> ${esc(i.nome_produto)}</div>`).join('')+'<hr><div>NÃO PREPARAR. AVISAR A COZINHA.</div><br></div>';
+  window.print();
+}
+
 async function caixa(){
   const{data,error}=await sb.from('orders').select('*,mesas(numero),order_items(*)').in('status',['pendente','aprovado']).order('criado_em');
   if(error)return toast(error.message);
@@ -199,14 +207,14 @@ async function caixa(){
   const aprov=data.filter(o=>o.status==='aprovado'),bal=aprov.filter(o=>Number(o.mesas.numero)===0);
   aprov.filter(o=>Number(o.mesas.numero)!==0).forEach(o=>(mesas[o.mesa_id]??=[]).push(o));
   const prep=o=>o.preparando_em?'<span class="tag" style="background:var(--leaf);color:#fff">Em preparo</span>':'<button style="padding:4px 10px" data-a="prep" data-id="'+o.id+'">Preparando pedido</button>';
-  const lista=o=>'<ul>'+o.order_items.map(i=>`<li>${i.quantidade}x ${esc(i.nome_produto)}</li>`).join('')+'</ul>'+(o.observacao?`<p><i>Obs: ${esc(o.observacao)}</i></p>`:'');
+  const lista=(o,edit)=>'<ul>'+o.order_items.map(i=>`<li>${i.quantidade}x ${esc(i.nome_produto)}${edit?`<button class="red mn" data-a="menos" data-id="${o.id}" data-p="${i.product_id}" aria-label="Tirar 1 ${esc(i.nome_produto)}">−</button>`:''}</li>`).join('')+'</ul>'+(o.observacao?`<p><i>Obs: ${esc(o.observacao)}</i></p>`:'');
   app.innerHTML=`<h2>Aguardando aprovação (${pend.length})</h2>`+
     (pend.length?'<div class="grid">'+pend.map(o=>`<div class="card new"><div class="row"><b>${nm(o.mesas.numero)}</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span></div>${lista(o)}<div class="row"><b>${money(total(o.order_items))}</b><button data-a="ok" data-id="${o.id}">Gerar pedido</button><button class="red" data-a="no" data-id="${o.id}">Recusar</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido novo.</p>')+
     `<h2>Pedidos do balcão (${bal.length})</h2>`+
-    (bal.length?'<div class="grid">'+bal.map(o=>`<div class="card"><div class="row"><b>Balcão</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span><b style="margin-left:auto">${money(total(o.order_items))}</b></div>${lista(o)}<div class="row">${prep(o)}<button class="sec" data-a="re" data-id="${o.id}">Reimprimir</button><button class="yel" data-a="done" data-id="${o.id}">Concluir pedido</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido do balcão em andamento.</p>')+
+    (bal.length?'<div class="grid">'+bal.map(o=>`<div class="card"><div class="row"><b>Balcão</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span><b style="margin-left:auto">${money(total(o.order_items))}</b></div>${lista(o,true)}<div class="row">${prep(o)}<button class="red" data-a="cancel" data-id="${o.id}">Cancelar pedido</button><button class="sec" data-a="re" data-id="${o.id}">Reimprimir</button><button class="yel" data-a="done" data-id="${o.id}">Concluir pedido</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido do balcão em andamento.</p>')+
     '<h2>Mesas com conta aberta</h2>'+
     (Object.keys(mesas).length?'<div class="grid">'+Object.entries(mesas).map(([mid,os])=>`<div class="card"><div class="row"><h3 style="margin:0">${nm(os[0].mesas.numero)}</h3><b style="margin-left:auto">${money(os.reduce((a,o)=>a+total(o.order_items),0))}</b></div>`+
-      os.map(o=>`<div class="row"><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span>${prep(o)}<button class="sec" style="margin-left:auto;padding:4px 10px" data-a="re" data-id="${o.id}">Reimprimir</button></div>${lista(o)}`).join('')+
+      os.map(o=>`<div class="row"><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span>${prep(o)}<button class="red" style="margin-left:auto;padding:4px 10px" data-a="cancel" data-id="${o.id}">Cancelar</button><button class="sec" style="padding:4px 10px" data-a="re" data-id="${o.id}">Reimprimir</button></div>${lista(o,true)}`).join('')+
       `<div class="row"><button data-a="add" data-num="${os[0].mesas.numero}">Adicionar itens</button><button class="yel" data-a="pay" data-id="${mid}">Fechar conta</button></div></div>`).join('')+'</div>':'<p>Nenhuma mesa com conta aberta.</p>');
   app.onclick=async e=>{
     const b=e.target.closest('button');if(!b||!b.dataset.a)return;
@@ -215,6 +223,17 @@ async function caixa(){
     if(a==='ok'){const{error}=await sb.rpc('aprovar_pedido',{p_order_id:id});if(error){toast(error.message);return caixa()}await imprimir(O[id])}
     if(a==='no'&&confirm('Recusar este pedido?'))await sb.rpc('recusar_pedido',{p_order_id:id});
     if(a==='prep'){const{error}=await sb.rpc('marcar_preparando',{p_order_id:id});if(error)toast(error.message)}
+    if(a==='cancel'&&confirm('Cancelar o pedido #'+O[id].numero+' ('+nm(O[id].mesas.numero)+')? Os itens voltam para o estoque e será impresso um aviso para a cozinha.')){
+      const{error}=await sb.rpc('cancelar_pedido',{p_order_id:id});
+      if(error)toast(error.message);else await imprimirCancelamento(O[id],O[id].order_items,'CANCELADO');
+    }
+    if(a==='menos'){
+      const it=O[id].order_items.find(i=>i.product_id===b.dataset.p);
+      if(it&&confirm((it.quantidade>1?'Tirar 1 ':'Remover ')+it.nome_produto+' do pedido #'+O[id].numero+'? O item volta para o estoque e será impresso um aviso para a cozinha.')){
+        const{error}=await sb.rpc('ajustar_item',{p_order_id:id,p_product_id:it.product_id,p_nova_quantidade:it.quantidade-1});
+        if(error)toast(error.message);else await imprimirCancelamento(O[id],[{quantidade:1,nome_produto:it.nome_produto}],'ITEM RETIRADO');
+      }
+    }
     if(a==='re')await imprimir(O[id],true);
     if(a==='done'&&confirm('Concluir este pedido do balcão?')){const{error}=await sb.rpc('fechar_pedido',{p_order_id:id});if(error)toast(error.message)}
     if(a==='pay'&&confirm('Fechar a conta desta mesa?'))await sb.rpc('fechar_mesa',{p_mesa_id:id});
