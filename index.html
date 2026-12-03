@@ -118,7 +118,7 @@ async function menu(token){
   const [m,c,p]=await Promise.all([sb.rpc('get_mesa',{p_token:token}),sb.from('categories').select('*').eq('ativo',true).order('ordem'),sb.from('products').select('*').eq('ativo',true).order('nome')]);
   if(!m.data){app.innerHTML='<h2>QR code inválido</h2><p>Peça ajuda a um atendente.</p>';return}
   $('#sub').textContent='Mesa '+m.data;
-  const prods=p.data||[],cart={};
+  const prods=(p.data||[]).filter(x=>!x.por_peso),cart={};
   let seguir=null;const parar=()=>{clearInterval(seguir);seguir=null};
   const MSG={
     pendente:['wait','Pedido realizado com sucesso!','Aguardando o caixa confirmar o seu pedido.'],
@@ -191,13 +191,13 @@ async function staff(){
   const{data:{session}}=await sb.auth.getSession();
   if(!session)return login();
   const{data:me}=await sb.from('staff').select('*').maybeSingle();
-  nav('<button class="sec" data-go="caixa">Caixa</button><button class="sec" data-go="novo">Novo pedido</button>'+(me?.role==='admin'?'<button class="sec" data-go="produtos">Produtos</button><button class="sec" data-go="faturamento">Faturamento</button><button class="sec" data-go="qr">QR codes</button><button class="sec" data-go="exportar">Exportar</button>':'')+'<button class="sec" data-go="sair">Sair</button>');
+  nav('<button class="sec" data-go="caixa">Caixa</button><button class="sec" data-go="novo">Novo pedido</button><button class="sec" data-go="peso">Venda por peso</button>'+(me?.role==='admin'?'<button class="sec" data-go="produtos">Produtos</button><button class="sec" data-go="faturamento">Faturamento</button><button class="sec" data-go="qr">QR codes</button><button class="sec" data-go="exportar">Exportar</button>':'')+'<button class="sec" data-go="sair">Sair</button>');
   $('#nav').onclick=e=>{const g=e.target.dataset.go;if(g==='sair')sb.auth.signOut().then(()=>location.reload());else if(g)show(g)};
   if(!me){app.innerHTML='<h2>Sem permissão</h2><p>Esse usuário não faz parte da equipe.</p>';return}
   let view='caixa';
-  const show=v=>{view=v;({caixa,novo:()=>novoPedido(()=>show('caixa')),produtos,faturamento,qr,exportar})[v]()};
+  const show=v=>{view=v;({caixa,novo:()=>novoPedido(()=>show('caixa')),produtos,faturamento,qr,exportar,peso:vendaPeso})[v]()};
   window.addMesa=n=>{view='novo';novoPedido(()=>show('caixa'),n)};
-  sb.channel('pedidos').on('postgres_changes',{event:'*',schema:'public',table:'orders'},p=>{if(p.eventType==='INSERT')beep();if(view==='caixa')caixa()}).subscribe();
+  sb.channel('pedidos').on('postgres_changes',{event:'*',schema:'public',table:'orders'},p=>{if(p.eventType==='INSERT'&&p.new?.observacao!=='Venda por peso')beep();if(view==='caixa')caixa()}).subscribe();
   setInterval(()=>{if(view==='caixa')caixa()},20000);
   show('caixa');
 }
@@ -276,7 +276,7 @@ async function caixa(){
 async function novoPedido(onDone,mesaNum){
   const[m,c,p]=await Promise.all([sb.from('mesas').select('*').order('numero'),sb.from('categories').select('*').eq('ativo',true).order('ordem'),sb.from('products').select('*').eq('ativo',true).order('nome')]);
   if(m.error||c.error||p.error)return toast('Não foi possível carregar. Tente de novo.');
-  const todas=m.data||[],balcao=todas.find(x=>Number(x.numero)===0),mesas=todas.filter(x=>Number(x.numero)!==0),prods=p.data||[],cart={};
+  const todas=m.data||[],balcao=todas.find(x=>Number(x.numero)===0),mesas=todas.filter(x=>Number(x.numero)!==0),prods=(p.data||[]).filter(x=>!x.por_peso),cart={};
   let destino=mesaNum!=null?(mesas.find(x=>Number(x.numero)===Number(mesaNum))?.token||''):'',cliente='',obs='';
   const ehBalcao=()=>!!balcao&&destino===balcao.token;
   const draw=()=>{
@@ -332,10 +332,11 @@ async function produtos(abrirCats){
   const catsHtml='<details id="cats" class="card" style="margin:14px 0"><summary><b>Categorias</b> (adicionar, renomear, ordenar ou ocultar)</summary><div style="overflow-x:auto"><table><tr><th>Nome</th><th>Ordem</th><th>Aparece no cardápio</th><th></th></tr>'+
     c.data.map(x=>`<tr><td><input value="${esc(x.nome)}" data-cf="nome" data-id="${x.id}" maxlength="40"></td><td><input type="number" value="${esc(x.ordem??0)}" data-cf="ordem" data-id="${x.id}" style="width:80px"></td><td><input type="checkbox" style="width:auto" data-cf="ativo" data-id="${x.id}" ${x.ativo?'checked':''}></td><td>${cont[x.id]?`<small>${cont[x.id]} produto(s)</small>`:`<button class="red" style="padding:3px 10px" data-a="delcat" data-id="${x.id}">Excluir</button>`}</td></tr>`).join('')+
     '</table></div><div class="row"><input id="cn" placeholder="Nova categoria (ex.: Doces)" maxlength="40"><button id="addcat">Adicionar categoria</button></div></details>';
-  app.innerHTML=`<h2 id="ft">Novo produto</h2><div class="card"><div class="grid"><input id="n" placeholder="Nome"><select id="c">${c.data.map(x=>`<option value="${x.id}">${esc(x.nome)}${x.ativo?'':' (oculta)'}</option>`).join('')}</select><input id="pr" type="number" step="0.01" min="0" placeholder="Preço (R$)"><input id="d" placeholder="Descrição (opcional)"></div><div class="row"><label for="f"><b>Foto</b> (opcional)</label><input id="f" type="file" accept="image/*" style="width:auto"><img id="pv" class="th" alt="" style="display:none;width:64px;height:64px"><button type="button" class="red" id="rf" style="display:none">Remover foto</button></div><label class="row"><input id="ce" type="checkbox" style="width:auto"> Controlar estoque deste produto</label><div class="row"><button id="add">Adicionar produto</button><button class="sec" id="cancel" style="display:none">Cancelar</button></div></div>`+
+  app.innerHTML=`<h2 id="ft">Novo produto</h2><div class="card"><div class="grid"><input id="n" placeholder="Nome"><select id="c">${c.data.map(x=>`<option value="${x.id}">${esc(x.nome)}${x.ativo?'':' (oculta)'}</option>`).join('')}</select><input id="pr" type="number" step="0.01" min="0" placeholder="Preço (R$)"><input id="d" placeholder="Descrição (opcional)"></div><div class="row"><label for="f"><b>Foto</b> (opcional)</label><input id="f" type="file" accept="image/*" style="width:auto"><img id="pv" class="th" alt="" style="display:none;width:64px;height:64px"><button type="button" class="red" id="rf" style="display:none">Remover foto</button></div><label class="row"><input id="pp" type="checkbox" style="width:auto"> Vendido por peso (o preço é por kg; aparece só na aba Venda por peso)</label><label class="row"><input id="ce" type="checkbox" style="width:auto"> Controlar estoque deste produto</label><div class="row"><button id="add">Adicionar produto</button><button class="sec" id="cancel" style="display:none">Cancelar</button></div></div>`+
     catsHtml+'<h2>Produtos</h2><div style="overflow-x:auto"><table><tr><th>Produto</th><th>Categoria</th><th>Preço</th><th>Estoque</th><th>Ativo</th><th></th></tr>'+
-    p.data.map(x=>`<tr><td>${x.foto_url?`<img class="th" src="${esc(x.foto_url)}" alt="">`:''}${esc(x.nome)}</td><td>${esc(cn[x.category_id])}</td><td><input type="number" step="0.01" min="0" value="${x.preco}" data-f="preco" data-id="${x.id}" style="width:100px"></td><td>${x.controla_estoque?`${x.estoque_atual} <button class="sec" style="padding:3px 10px" data-a="est" data-id="${x.id}">+ Entrada</button>`:'-'}</td><td><input type="checkbox" style="width:auto" data-f="ativo" data-id="${x.id}" ${x.ativo?'checked':''}></td><td><button class="sec" style="padding:3px 10px" data-a="edit" data-id="${x.id}">Editar</button></td></tr>`).join('')+'</table></div>';
+    p.data.map(x=>`<tr><td>${x.foto_url?`<img class="th" src="${esc(x.foto_url)}" alt="">`:''}${esc(x.nome)}</td><td>${esc(cn[x.category_id])}</td><td><input type="number" step="0.01" min="0" value="${x.preco}" data-f="preco" data-id="${x.id}" style="width:100px">${x.por_peso?' /kg':''}</td><td>${x.controla_estoque?`${x.estoque_atual} <button class="sec" style="padding:3px 10px" data-a="est" data-id="${x.id}">+ Entrada</button>`:'-'}</td><td><input type="checkbox" style="width:auto" data-f="ativo" data-id="${x.id}" ${x.ativo?'checked':''}></td><td><button class="sec" style="padding:3px 10px" data-a="edit" data-id="${x.id}">Editar</button></td></tr>`).join('')+'</table></div>';
   if(abrirCats)$('#cats').open=true;
+  $('#pp').onchange=()=>{const o=$('#pp').checked;if(o)$('#ce').checked=false;$('#ce').disabled=o;$('#pr').placeholder=o?'Preço por kg (R$)':'Preço (R$)'};
   $('#f').onchange=()=>{const a=$('#f').files[0];if(a){$('#pv').src=URL.createObjectURL(a);$('#pv').style.display='';$('#rf').style.display='none';removeFoto=false}};
   app.oninput=null;
   app.onchange=async e=>{
@@ -374,7 +375,8 @@ async function produtos(abrirCats){
     if(b.id==='add'){
       const nome=$('#n').value.trim(),preco=parseFloat($('#pr').value);
       if(!nome||isNaN(preco))return toast('Preencha o nome e o preço.');
-      const campos={nome,preco,category_id:$('#c').value,descricao:$('#d').value.trim()||null,controla_estoque:$('#ce').checked};
+      const campos={nome,preco,category_id:$('#c').value,descricao:$('#d').value.trim()||null,controla_estoque:$('#ce').checked&&!$('#pp').checked};
+      if($('#pp').checked||(editId&&byId[editId]?.por_peso))campos.por_peso=$('#pp').checked;
       const arq=$('#f').files[0];
       if(arq){
         b.disabled=true;
@@ -393,7 +395,7 @@ async function produtos(abrirCats){
     if(b.id==='cancel')produtos();
     if(b.dataset.a==='edit'){
       const x=byId[b.dataset.id];editId=x.id;
-      $('#n').value=x.nome;$('#c').value=x.category_id;$('#pr').value=x.preco;$('#d').value=x.descricao||'';$('#ce').checked=!!x.controla_estoque;
+      $('#n').value=x.nome;$('#c').value=x.category_id;$('#pr').value=x.preco;$('#d').value=x.descricao||'';$('#ce').checked=!!x.controla_estoque;$('#pp').checked=!!x.por_peso;$('#ce').disabled=!!x.por_peso;$('#pr').placeholder=x.por_peso?'Preço por kg (R$)':'Preço (R$)';
       removeFoto=false;$('#f').value='';
       if(x.foto_url){$('#pv').src=x.foto_url;$('#pv').style.display='';$('#rf').style.display=''}else{$('#pv').style.display='none';$('#rf').style.display='none'}
       $('#ft').textContent='Editar produto';$('#add').textContent='Salvar alterações';$('#cancel').style.display='';
@@ -419,27 +421,27 @@ async function faturamento(){
     $('#res').innerHTML='<p>Carregando...</p>';
     let rows=[],from=0;
     for(;;){
-      const{data,error}=await sb.from('orders').select('id,pago_em,forma_pagamento,order_items(product_id,nome_produto,quantidade,preco_unitario)').eq('status','pago').gte('pago_em',de.toISOString()).lt('pago_em',ate.toISOString()).order('pago_em').range(from,from+999);
+      const{data,error}=await sb.from('orders').select('id,pago_em,forma_pagamento,order_items(product_id,nome_produto,quantidade,preco_unitario,peso_gramas)').eq('status','pago').gte('pago_em',de.toISOString()).lt('pago_em',ate.toISOString()).order('pago_em').range(from,from+999);
       if(error)return toast(error.message);
       rows=rows.concat(data);if(data.length<1000)break;from+=1000;
     }
     const[{data:open},{data:pr},{data:cs}]=await Promise.all([sb.from('orders').select('order_items(quantidade,preco_unitario)').eq('status','aprovado'),sb.from('products').select('id,category_id'),sb.from('categories').select('id,nome')]);
     const cat=Object.fromEntries((pr||[]).map(x=>[x.id,x.category_id])),cn=Object.fromEntries((cs||[]).map(x=>[x.id,x.nome]));
-    const dia={},prod={},cats={},fp={};let fat=0;
+    const dia={},prod={},cats={},fp={},kg={};let fat=0;
     rows.forEach(o=>{
       const t=total(o.order_items),k=fmt(new Date(o.pago_em));fat+=t;
       dia[k]??={n:0,v:0};dia[k].n++;dia[k].v+=t;
       const f=FP[o.forma_pagamento]||'Não informado';fp[f]??={n:0,v:0};fp[f].n++;fp[f].v+=t;
       o.order_items.forEach(i=>{
         const v=i.quantidade*i.preco_unitario,c=cn[cat[i.product_id]]||'Outros';
-        prod[i.nome_produto]??={q:0,v:0};prod[i.nome_produto].q+=i.quantidade;prod[i.nome_produto].v+=v;
+        if(i.peso_gramas){kg[i.nome_produto]??={q:0,v:0};kg[i.nome_produto].q+=i.peso_gramas/1000;kg[i.nome_produto].v+=v}else{prod[i.nome_produto]??={q:0,v:0};prod[i.nome_produto].q+=i.quantidade;prod[i.nome_produto].v+=v}
         cats[c]??={q:0,v:0};cats[c].q+=i.quantidade;cats[c].v+=v;
       });
     });
     const aberto=(open||[]).reduce((a,o)=>a+total(o.order_items),0);
     const tb=(obj,t)=>`<h2>${t}</h2><div style="overflow-x:auto"><table><tr><th>${t==='Por categoria'?'Categoria':'Produto'}</th><th>Qtde</th><th>Total</th></tr>`+Object.entries(obj).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.q}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>';
     $('#res').innerHTML=`<div class="grid" style="margin-top:12px"><div class="card"><div class="mut">Faturamento (contas pagas)</div><div class="kpi">${money(fat)}</div></div><div class="card"><div class="mut">Pedidos pagos</div><div class="kpi">${rows.length}</div></div><div class="card"><div class="mut">Ticket médio por pedido</div><div class="kpi">${money(rows.length?fat/rows.length:0)}</div></div><div class="card"><div class="mut">Em aberto agora (mesas ainda não fechadas)</div><div class="kpi" style="color:var(--red)">${money(aberto)}</div></div></div>`+
-      (rows.length?`<h2>Por dia</h2><div style="overflow-x:auto"><table><tr><th>Dia</th><th>Pedidos</th><th>Total</th></tr>`+Object.entries(dia).sort().map(([k,x])=>`<tr><td>${k.split('-').reverse().join('/')}</td><td>${x.n}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>'+'<h2>Por forma de pagamento</h2><div style="overflow-x:auto"><table><tr><th>Forma</th><th>Pedidos</th><th>Total</th></tr>'+Object.entries(fp).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.n}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>'+tb(cats,'Por categoria')+tb(prod,'Mais vendidos'):'<p>Nenhuma conta paga neste período.</p>');
+      (rows.length?`<h2>Por dia</h2><div style="overflow-x:auto"><table><tr><th>Dia</th><th>Pedidos</th><th>Total</th></tr>`+Object.entries(dia).sort().map(([k,x])=>`<tr><td>${k.split('-').reverse().join('/')}</td><td>${x.n}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>'+'<h2>Por forma de pagamento</h2><div style="overflow-x:auto"><table><tr><th>Forma</th><th>Pedidos</th><th>Total</th></tr>'+Object.entries(fp).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.n}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>'+tb(cats,'Por categoria')+tb(prod,'Mais vendidos')+(Object.keys(kg).length?'<h2>Vendido por peso</h2><div style="overflow-x:auto"><table><tr><th>Produto</th><th>Quilos</th><th>Total</th></tr>'+Object.entries(kg).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.q.toFixed(3).replace('.',',')} kg</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>':''):'<p>Nenhuma conta paga neste período.</p>');
   };
   app.oninput=null;
   app.onchange=null;
@@ -449,6 +451,48 @@ async function faturamento(){
     if(b.id==='ok')ver();
   };
   const hoje=new Date();set(hoje,hoje);ver();
+}
+
+function imprimirPeso(v){
+  $('#print-area').innerHTML=`<div class="tk"><h2>Barraca Jatobá</h2><div>Venda por peso #${v.numero} - ${hora(v.hora)}</div><hr><div><b>${esc(v.nome)}</b></div><div>${v.g} g a ${money(v.precoKg)}/kg</div><div class="big">${money(v.valor)}</div><div>Pagamento: ${esc(v.forma)}</div><hr><div>Obrigado!</div><br></div>`;
+  window.print();
+}
+
+async function vendaPeso(){
+  app.onchange=null;app.oninput=null;
+  const{data:ps,error:e0}=await sb.from('products').select('*').eq('ativo',true).eq('por_peso',true).order('nome');
+  if(e0){app.innerHTML='<h2>Venda por peso</h2><div class="card"><p>Não foi possível carregar os produtos por peso. Confira se a atualização do banco de dados foi feita.</p></div>';return}
+  if(!ps.length){app.innerHTML='<h2>Venda por peso</h2><div class="card"><p>Nenhum produto por peso cadastrado ainda. O dono precisa marcar <b>Vendido por peso</b> no cadastro do produto, na aba Produtos.</p></div>';return}
+  let sel=null;const vendas=[];
+  const gramas=()=>parseInt($('#g').value,10)||0;
+  const centavos=()=>sel&&gramas()>0?Math.round(Math.round(sel.preco*100)*gramas()/1000):0;
+  app.innerHTML=`<h2>Venda por peso</h2><div class="card"><p><b>1. Escolha o produto</b></p><div class="grid" id="lp">${ps.map(x=>`<button class="sec" data-a="pick" data-id="${x.id}">${esc(x.nome)}<br><small>${money(x.preco)}/kg</small></button>`).join('')}</div><p><b>2. Peso em gramas</b></p><input id="g" type="number" inputmode="numeric" min="1" max="50000" step="1" placeholder="Ex.: 350" style="max-width:220px"><p class="kpi" id="tot"></p><button id="rec" disabled>Receber</button></div><div id="ult"></div>`;
+  const atualiza=()=>{
+    const c=centavos();
+    $('#tot').textContent=!sel?'Escolha um produto':c?`${sel.nome}: ${gramas()} g × ${money(sel.preco)}/kg = ${money(c/100)}`:'Digite o peso em gramas';
+    $('#rec').disabled=!c;
+  };
+  const marca=()=>{[...document.querySelectorAll('#lp button')].forEach(b=>{b.className=sel&&b.dataset.id===sel.id?'yel':'sec'})};
+  const lista=()=>{$('#ult').innerHTML=vendas.length?'<h2>Vendas desta sessão</h2><div style="overflow-x:auto"><table><tr><th>Hora</th><th>Produto</th><th>Peso</th><th>Total</th><th>Pagamento</th><th></th></tr>'+vendas.slice(0,10).map((v,i)=>`<tr><td>${hora(v.hora)}</td><td>${esc(v.nome)}</td><td>${v.g} g</td><td>${money(v.valor)}</td><td>${esc(v.forma)}</td><td><button class="sec" style="padding:3px 10px" data-a="prt" data-i="${i}">Imprimir</button></td></tr>`).join('')+'</table></div>':''};
+  app.oninput=e=>{if(e.target.id==='g')atualiza()};
+  app.onclick=async e=>{
+    const b=e.target.closest('button');if(!b)return;
+    if(b.dataset.a==='pick'){sel=ps.find(x=>x.id===b.dataset.id);marca();atualiza();$('#g').focus();return}
+    if(b.dataset.a==='prt'){imprimirPeso(vendas[+b.dataset.i]);return}
+    if(b.id==='rec'){
+      const g=gramas(),c=centavos();if(!sel||!c)return;
+      const forma=await escolherPagamento('Venda por peso · '+sel.nome+' '+g+' g',c/100);
+      if(!forma)return;
+      b.disabled=true;
+      const{data,error}=await sb.rpc('lancar_venda_peso',{p_product_id:sel.id,p_gramas:g,p_forma:forma});
+      if(error){b.disabled=false;return toast(error.message)}
+      const r=Array.isArray(data)?data[0]:data;
+      vendas.unshift({nome:sel.nome,g,precoKg:sel.preco,valor:r.valor,forma:FP[forma],numero:r.pedido_numero,hora:new Date().toISOString()});
+      toast('Venda registrada: '+money(r.valor));
+      $('#g').value='';sel=null;marca();atualiza();lista();
+    }
+  };
+  atualiza();
 }
 
 async function exportar(){
@@ -469,8 +513,8 @@ async function exportar(){
         if((de&&isNaN(de))||(ate&&isNaN(ate))||(de&&ate&&ate<de)){toast('Confira as datas.');return}
         if(ate)ate.setDate(ate.getDate()+1);
         const ped=await buscar(()=>{let q=sb.from('orders').select('*,mesas(numero),order_items(*)');if(de)q=q.gte('criado_em',de.toISOString());if(ate)q=q.lt('criado_em',ate.toISOString());return q.order('criado_em')});
-        const linhas=[['Pedido','Data e hora','Mesa','Situação','Pago em','Forma de pagamento','Produto','Quantidade','Preço unitário (R$)','Total do item (R$)','Observação do item','Observação do pedido']];
-        ped.forEach(o=>o.order_items.forEach(i=>linhas.push([o.numero,dh(o.criado_em),nm(o.mesas?.numero),STATUS[o.status]||o.status,dh(o.pago_em),FP[o.forma_pagamento]||'',i.nome_produto,i.quantidade,num(i.preco_unitario),num(i.quantidade*i.preco_unitario),i.observacao||'',o.observacao||''])));
+        const linhas=[['Pedido','Data e hora','Mesa','Situação','Pago em','Forma de pagamento','Produto','Peso (g)','Quantidade','Preço unitário (R$)','Total do item (R$)','Observação do item','Observação do pedido']];
+        ped.forEach(o=>o.order_items.forEach(i=>linhas.push([o.numero,dh(o.criado_em),nm(o.mesas?.numero),STATUS[o.status]||o.status,dh(o.pago_em),FP[o.forma_pagamento]||'',i.nome_produto,i.peso_gramas||'',i.quantidade,num(i.preco_unitario),num(i.quantidade*i.preco_unitario),i.observacao||'',o.observacao||''])));
         if(linhas.length===1){toast('Nenhuma venda nesse período.');return}
         baixar('vendas-'+hoje()+'.csv',csv(linhas));toast('Planilha de vendas baixada ('+(linhas.length-1)+' linhas).');
       }else{
