@@ -222,7 +222,7 @@ async function caixa(){
   const pend=data.filter(o=>o.status==='pendente'),mesas={};
   const aprov=data.filter(o=>o.status==='aprovado'),bal=aprov.filter(o=>Number(o.mesas.numero)===0);
   aprov.filter(o=>Number(o.mesas.numero)!==0).forEach(o=>(mesas[o.mesa_id]??=[]).push(o));
-  const prep=o=>o.preparando_em?'<span class="tag" style="background:var(--leaf);color:#fff">Em preparo</span>':'<button style="padding:4px 10px" data-a="prep" data-id="'+o.id+'">Preparando pedido</button>';
+  const prep=o=>o.preparando_em?'':'<button style="padding:4px 10px" data-a="prep" data-id="'+o.id+'">Preparando pedido</button>';
   const lista=(o,edit)=>'<ul>'+o.order_items.map(i=>`<li>${i.quantidade}x ${esc(i.nome_produto)}${edit?`<button class="red mn" data-a="menos" data-id="${o.id}" data-p="${i.product_id}" aria-label="Tirar 1 ${esc(i.nome_produto)}">−</button>`:''}</li>`).join('')+'</ul>'+(o.observacao?`<p><i>Obs: ${esc(o.observacao)}</i></p>`:'');
   app.innerHTML=`<h2>Aguardando aprovação (${pend.length})</h2>`+
     (pend.length?'<div class="grid">'+pend.map(o=>`<div class="card new"><div class="row"><b>${nm(o.mesas.numero)}</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span></div>${lista(o)}<div class="row"><b>${money(total(o.order_items))}</b><button data-a="ok" data-id="${o.id}">Gerar pedido</button><button class="red" data-a="no" data-id="${o.id}">Recusar</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido novo.</p>')+
