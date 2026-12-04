@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
 <title>Barraca Jatobá</title>
 <link rel="icon" href="logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -191,11 +192,11 @@ async function staff(){
   const{data:{session}}=await sb.auth.getSession();
   if(!session)return login();
   const{data:me}=await sb.from('staff').select('*').maybeSingle();
-  nav('<button class="sec" data-go="caixa">Caixa</button><button class="sec" data-go="novo">Novo pedido</button><button class="sec" data-go="peso">Venda por peso</button>'+(me?.role==='admin'?'<button class="sec" data-go="produtos">Produtos</button><button class="sec" data-go="faturamento">Faturamento</button><button class="sec" data-go="qr">QR codes</button><button class="sec" data-go="exportar">Exportar</button>':'')+'<button class="sec" data-go="sair">Sair</button>');
+  nav('<button class="sec" data-go="caixa">Caixa</button><button class="sec" data-go="novo">Novo pedido</button><button class="sec" data-go="peso">Venda por peso</button>'+(me?.role==='admin'?'<button class="sec" data-go="produtos">Produtos</button><button class="sec" data-go="faturamento">Faturamento</button><button class="sec" data-go="qr">QR codes</button><button class="sec" data-go="exportar">Exportar</button><button class="sec" data-go="registro">Registro</button>':'')+'<button class="sec" data-go="sair">Sair</button>');
   $('#nav').onclick=e=>{const g=e.target.dataset.go;if(g==='sair')sb.auth.signOut().then(()=>location.reload());else if(g)show(g)};
   if(!me){app.innerHTML='<h2>Sem permissão</h2><p>Esse usuário não faz parte da equipe.</p>';return}
   let view='caixa';
-  const show=v=>{view=v;({caixa,novo:()=>novoPedido(()=>show('caixa')),produtos,faturamento,qr,exportar,peso:vendaPeso})[v]()};
+  const show=v=>{view=v;({caixa,novo:()=>novoPedido(()=>show('caixa')),produtos,faturamento,qr,exportar,peso:vendaPeso,registro})[v]()};
   window.addMesa=n=>{view='novo';novoPedido(()=>show('caixa'),n)};
   sb.channel('pedidos').on('postgres_changes',{event:'*',schema:'public',table:'orders'},p=>{if(p.eventType==='INSERT'&&p.new?.observacao!=='Venda por peso')beep();if(view==='caixa')caixa()}).subscribe();
   setInterval(()=>{if(view==='caixa')caixa()},20000);
@@ -493,6 +494,15 @@ async function vendaPeso(){
     }
   };
   atualiza();
+}
+
+async function registro(){
+  app.onclick=null;app.oninput=null;app.onchange=null;
+  const{data,error}=await sb.from('auditoria').select('*').order('criado_em',{ascending:false}).limit(200);
+  if(error){app.innerHTML='<h2>Registro de ações</h2><div class="card"><p>Não foi possível carregar o registro. Confira se a atualização de segurança do banco de dados foi feita.</p></div>';return}
+  const dh=d=>new Date(d).toLocaleString('pt-BR');
+  app.innerHTML='<h2>Registro de ações</h2><p class="mut">As últimas 200 ações importantes: cancelamentos, itens retirados, recusas, vendas por peso e fechamentos de conta.</p>'+
+    (data.length?'<div style="overflow-x:auto"><table><tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Pedido</th><th>Detalhe</th></tr>'+data.map(r=>`<tr><td>${dh(r.criado_em)}</td><td>${esc(r.usuario_nome||'-')}</td><td>${esc(r.acao)}</td><td>${r.pedido_numero?'#'+esc(r.pedido_numero):'-'}</td><td>${esc(r.detalhe||'')}</td></tr>`).join('')+'</table></div>':'<div class="card"><p>Nenhuma ação registrada ainda.</p></div>');
 }
 
 async function exportar(){
