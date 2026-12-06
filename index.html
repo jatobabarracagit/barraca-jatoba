@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#1E4D2B">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Jatobá">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Barraca Jatobá</title>
 <link rel="icon" href="logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -646,6 +652,7 @@ async function qr(){
 }
 
 const mesa=new URLSearchParams(location.search).get('mesa');
+if(!mesa){const l=document.createElement('link');l.rel='manifest';l.href='/manifest.json';document.head.appendChild(l)}
 mesa?menu(mesa):staff();
 </script>
 </body>
