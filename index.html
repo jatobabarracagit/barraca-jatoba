@@ -217,8 +217,12 @@ async function imprimirCancelamento(o,itens,titulo){
 }
 
 async function caixa(){
-  const{data,error}=await sb.from('orders').select('*,mesas(numero),order_items(*)').in('status',['pendente','aprovado']).order('criado_em');
+  const[{data,error},ab]=await Promise.all([sb.from('orders').select('*,mesas(numero),order_items(*)').in('status',['pendente','aprovado']).order('criado_em'),sb.from('abatimentos').select('*').is('fechado_em',null).order('criado_em')]);
   if(error)return toast(error.message);
+  const abat={};(ab.error?[]:(ab.data||[])).forEach(a=>(abat[a.mesa_id]??=[]).push(a));
+  const totMesa=os=>os.reduce((a,o)=>a+total(o.order_items),0);
+  const abMesa=mid=>(abat[mid]||[]).reduce((a,x)=>a+Number(x.valor),0);
+  const abHtml=(mid,os)=>(abat[mid]||[]).length?`<div class="mut">Total ${money(totMesa(os))} · abatido −${money(abMesa(mid))}</div>`+abat[mid].map(a=>`<div class="row"><span>− ${money(a.valor)} · ${esc(FP[a.forma]||a.forma)} · ${hora(a.criado_em)}</span><button class="red" style="margin-left:auto;padding:2px 10px" data-a="desab" data-id="${a.id}">Desfazer</button></div>`).join(''):'';
   data.forEach(o=>O[o.id]=o);
   const pend=data.filter(o=>o.status==='pendente'),mesas={};
   const aprov=data.filter(o=>o.status==='aprovado'),bal=aprov.filter(o=>Number(o.mesas.numero)===0);
@@ -230,9 +234,9 @@ async function caixa(){
     `<h2>Pedidos do balcão (${bal.length})</h2>`+
     (bal.length?'<div class="grid">'+bal.map(o=>`<div class="card"><div class="row"><b>Balcão</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span><b style="margin-left:auto">${money(total(o.order_items))}</b></div>${lista(o,true)}<div class="row">${prep(o)}<button class="red" data-a="cancel" data-id="${o.id}">Cancelar pedido</button><button class="sec" data-a="re" data-id="${o.id}">Reimprimir</button><button class="yel" data-a="done" data-id="${o.id}">Concluir pedido</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido do balcão em andamento.</p>')+
     '<h2>Mesas com conta aberta</h2>'+
-    (Object.keys(mesas).length?'<div class="grid">'+Object.entries(mesas).map(([mid,os])=>`<div class="card"><div class="row"><h3 style="margin:0">${nm(os[0].mesas.numero)}</h3><b style="margin-left:auto">${money(os.reduce((a,o)=>a+total(o.order_items),0))}</b></div>`+
+    (Object.keys(mesas).length?'<div class="grid">'+Object.entries(mesas).map(([mid,os])=>`<div class="card"><div class="row"><h3 style="margin:0">${nm(os[0].mesas.numero)}</h3><b style="margin-left:auto">${money(totMesa(os)-abMesa(mid))}</b></div>${abHtml(mid,os)}`+
       os.map(o=>`<div class="row"><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span>${prep(o)}<button class="red" style="margin-left:auto;padding:4px 10px" data-a="cancel" data-id="${o.id}">Cancelar</button><button class="sec" style="padding:4px 10px" data-a="re" data-id="${o.id}">Reimprimir</button></div>${lista(o,true)}`).join('')+
-      `<div class="row"><button data-a="add" data-num="${os[0].mesas.numero}">Adicionar itens</button><button class="yel" data-a="pay" data-id="${mid}">Fechar conta</button></div></div>`).join('')+'</div>':'<p>Nenhuma mesa com conta aberta.</p>');
+      `<div class="row"><button data-a="add" data-num="${os[0].mesas.numero}">Adicionar itens</button><button class="sec" data-a="parte" data-id="${mid}">Pagar itens</button><button class="sec" data-a="abater" data-id="${mid}">Abater valor</button><button class="yel" data-a="pay" data-id="${mid}">Fechar conta</button></div></div>`).join('')+'</div>':'<p>Nenhuma mesa com conta aberta.</p>');
   app.onclick=async e=>{
     const b=e.target.closest('button');if(!b||!b.dataset.a)return;
     if(b.dataset.a==='add')return window.addMesa(b.dataset.num);
@@ -260,7 +264,46 @@ async function caixa(){
         else{const{error}=await sb.rpc('fechar_pedido',{p_order_id:id});if(error)toast(error.message)}
       }
     }
-    if(a==='pay'){
+    if(a==='parte'){
+      const os=mesas[id]||[];
+      const r=await escolherPartes('Pagar parte · '+nm(os[0]?.mesas.numero),os);
+      if(r){
+        const{data,error}=await sb.rpc('pagar_itens',{p_mesa_id:id,p_itens:r.itens,p_forma:r.forma});
+        if(error)toast(error.message);
+        else{
+          const x=Array.isArray(data)?data[0]:data;
+          toast('Pagamento registrado: '+money(x.valor)+'. Restam '+money(x.restante)+' na mesa.');
+          if(confirm('Imprimir o comprovante deste pagamento?'))imprimirParcial({mesa:nm(os[0].mesas.numero),itens:r.resumo,valor:x.valor,forma:FP[r.forma],restante:x.restante});
+        }
+      }
+    }
+    if(a==='abater'){
+      const os=mesas[id]||[],saldo=Math.round((totMesa(os)-abMesa(id))*100)/100,numero=nm(os[0]?.mesas.numero);
+      const r=await pedirAbatimento('Abater valor · '+numero,saldo);
+      if(r){
+        const{data,error}=await sb.rpc('abater_mesa',{p_mesa_id:id,p_valor:r.valor,p_forma:r.forma});
+        if(error)toast(error.message);
+        else{
+          const x=Array.isArray(data)?data[0]:data;
+          toast('Abatido '+money(r.valor)+'. Saldo da mesa: '+money(x.saldo)+'.');
+          if(confirm('Imprimir o comprovante deste valor?'))imprimirAbatimento({mesa:numero,valor:r.valor,forma:FP[r.forma],saldo:x.saldo});
+        }
+      }
+    }
+    if(a==='desab'){
+      const ab1=Object.values(abat).flat().find(x=>x.id===id);
+      if(ab1&&confirm('Desfazer o valor de '+money(ab1.valor)+' abatido da mesa? Use só se foi digitado errado.')){
+        const{error}=await sb.rpc('desfazer_abatimento',{p_id:id});if(error)toast(error.message);
+      }
+    }
+    if(a==='pay'&&abMesa(id)>0){
+      const os=mesas[id]||[],abv=abMesa(id),aReceber=Math.round((totMesa(os)-abv)*100)/100,numero=nm(os[0]?.mesas.numero);
+      let ok=true,forma=null;
+      if(aReceber>0){forma=await escolherPagamento('Fechar a conta · '+numero+' (já abatido '+money(abv)+')',aReceber);ok=!!forma}
+      else ok=confirm('O valor já abatido cobre toda a conta de '+numero+'. Fechar a mesa?');
+      if(ok){const{error}=await sb.rpc('fechar_conta',{p_mesa_id:id,p_forma:forma});if(error)toast(error.message)}
+    }
+    else if(a==='pay'){
       const os=mesas[id]||[];
       const forma=await escolherPagamento('Fechar a conta · '+nm(os[0]?.mesas.numero),os.reduce((t,o)=>t+total(o.order_items),0));
       if(forma){
@@ -426,6 +469,11 @@ async function faturamento(){
       if(error)return toast(error.message);
       rows=rows.concat(data);if(data.length<1000)break;from+=1000;
     }
+    let ab=[],abAberto=0;
+    {const r1=await sb.from('abatimentos').select('valor,forma,forma_fechamento,fechado_em').not('fechado_em','is',null).gte('fechado_em',de.toISOString()).lt('fechado_em',ate.toISOString());
+     if(!r1.error)ab=r1.data||[];
+     const r2=await sb.from('abatimentos').select('valor').is('fechado_em',null);
+     if(!r2.error)abAberto=(r2.data||[]).reduce((a,x)=>a+Number(x.valor),0)}
     const[{data:open},{data:pr},{data:cs}]=await Promise.all([sb.from('orders').select('order_items(quantidade,preco_unitario)').eq('status','aprovado'),sb.from('products').select('id,category_id'),sb.from('categories').select('id,nome')]);
     const cat=Object.fromEntries((pr||[]).map(x=>[x.id,x.category_id])),cn=Object.fromEntries((cs||[]).map(x=>[x.id,x.nome]));
     const dia={},prod={},cats={},fp={},kg={};let fat=0;
@@ -439,10 +487,12 @@ async function faturamento(){
         cats[c]??={q:0,v:0};cats[c].q+=i.quantidade;cats[c].v+=v;
       });
     });
-    const aberto=(open||[]).reduce((a,o)=>a+total(o.order_items),0);
+    ab.forEach(a=>{const f1=FP[a.forma]||'Não informado',f2=FP[a.forma_fechamento]||'Não informado';fp[f1]??={n:0,v:0};fp[f1].v+=Number(a.valor);fp[f2]??={n:0,v:0};fp[f2].v-=Number(a.valor)});
+    Object.keys(fp).forEach(k=>{if(Math.abs(fp[k].v)<0.005)delete fp[k]});
+    const aberto=Math.max(0,(open||[]).reduce((a,o)=>a+total(o.order_items),0)-abAberto);
     const tb=(obj,t)=>`<h2>${t}</h2><div style="overflow-x:auto"><table><tr><th>${t==='Por categoria'?'Categoria':'Produto'}</th><th>Qtde</th><th>Total</th></tr>`+Object.entries(obj).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.q}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>';
     $('#res').innerHTML=`<div class="grid" style="margin-top:12px"><div class="card"><div class="mut">Faturamento (contas pagas)</div><div class="kpi">${money(fat)}</div></div><div class="card"><div class="mut">Pedidos pagos</div><div class="kpi">${rows.length}</div></div><div class="card"><div class="mut">Ticket médio por pedido</div><div class="kpi">${money(rows.length?fat/rows.length:0)}</div></div><div class="card"><div class="mut">Em aberto agora (mesas ainda não fechadas)</div><div class="kpi" style="color:var(--red)">${money(aberto)}</div></div></div>`+
-      (rows.length?`<h2>Por dia</h2><div style="overflow-x:auto"><table><tr><th>Dia</th><th>Pedidos</th><th>Total</th></tr>`+Object.entries(dia).sort().map(([k,x])=>`<tr><td>${k.split('-').reverse().join('/')}</td><td>${x.n}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>'+'<h2>Por forma de pagamento</h2><div style="overflow-x:auto"><table><tr><th>Forma</th><th>Pedidos</th><th>Total</th></tr>'+Object.entries(fp).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.n}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>'+tb(cats,'Por categoria')+tb(prod,'Mais vendidos')+(Object.keys(kg).length?'<h2>Vendido por peso</h2><div style="overflow-x:auto"><table><tr><th>Produto</th><th>Quilos</th><th>Total</th></tr>'+Object.entries(kg).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.q.toFixed(3).replace('.',',')} kg</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>':''):'<p>Nenhuma conta paga neste período.</p>');
+      (rows.length?`<h2>Por dia</h2><div style="overflow-x:auto"><table><tr><th>Dia</th><th>Pedidos</th><th>Total</th></tr>`+Object.entries(dia).sort().map(([k,x])=>`<tr><td>${k.split('-').reverse().join('/')}</td><td>${x.n}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>'+'<h2>Por forma de pagamento</h2><div style="overflow-x:auto"><table><tr><th>Forma</th><th>Pedidos</th><th>Total</th></tr>'+Object.entries(fp).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.n||'—'}</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>'+tb(cats,'Por categoria')+tb(prod,'Mais vendidos')+(Object.keys(kg).length?'<h2>Vendido por peso</h2><div style="overflow-x:auto"><table><tr><th>Produto</th><th>Quilos</th><th>Total</th></tr>'+Object.entries(kg).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.q.toFixed(3).replace('.',',')} kg</td><td>${money(x.v)}</td></tr>`).join('')+'</table></div>':''):'<p>Nenhuma conta paga neste período.</p>');
   };
   app.oninput=null;
   app.onchange=null;
@@ -452,6 +502,75 @@ async function faturamento(){
     if(b.id==='ok')ver();
   };
   const hoje=new Date();set(hoje,hoje);ver();
+}
+
+function imprimirAbatimento(v){
+  $('#print-area').innerHTML=`<div class="tk"><h2>Barraca Jatobá</h2><div><b>Valor recebido</b></div><div>${esc(v.mesa)} - ${hora(new Date().toISOString())}</div><hr><div class="big">${money(v.valor)}</div><div>Pagamento: ${esc(v.forma)}</div><div>Saldo da mesa: ${money(v.saldo)}</div><br></div>`;
+  window.print();
+}
+
+function pedirAbatimento(titulo,saldo){
+  const ler=t=>{t=String(t).trim();if(!t)return NaN;if(t.includes(','))t=t.replace(/\./g,'').replace(',','.');const n=Number(t);return Number.isFinite(n)?Math.round(n*100)/100:NaN};
+  return new Promise(res=>{
+    const ov=document.createElement('div');ov.className='ov';
+    ov.innerHTML=`<div class="mdl" role="dialog" aria-modal="true" aria-label="Abater valor da mesa"><h3>${esc(titulo)}</h3><p class="mut">Saldo da mesa: <b>${money(saldo)}</b></p><label for="vab">Valor que o cliente deixou (R$)</label><input id="vab" inputmode="decimal" placeholder="0,00" autocomplete="off"><p class="kpi" id="rab"></p><p>Como o cliente pagou?</p>`+Object.entries(FP).map(([k,v])=>`<button class="pg" data-fp="${k}">${v}</button>`).join('')+'<button class="sec" data-fp="">Voltar</button></div>';
+    const atualiza=()=>{
+      const v=ler(ov.querySelector('#vab').value),bom=v>0&&v<=saldo+0.004;
+      ov.querySelector('#rab').textContent=!(v>0)?'':v>saldo+0.004?'Maior que o saldo da mesa':'Fica '+money(saldo-v)+' a pagar';
+      ov.querySelectorAll('.pg').forEach(b=>{b.disabled=!bom});
+    };
+    const tecla=e=>{if(e.key==='Escape')fim(null)};
+    const fim=v=>{document.removeEventListener('keydown',tecla);ov.remove();res(v)};
+    ov.oninput=atualiza;
+    ov.onclick=e=>{
+      const b=e.target.closest('button');
+      if(!b){if(e.target===ov)fim(null);return}
+      if('fp' in b.dataset){
+        if(!b.dataset.fp)return fim(null);
+        const v=ler(ov.querySelector('#vab').value);
+        if(v>0&&v<=saldo+0.004)fim({valor:v,forma:b.dataset.fp});
+      }
+    };
+    document.addEventListener('keydown',tecla);
+    document.body.appendChild(ov);atualiza();ov.querySelector('#vab').focus();
+  });
+}
+
+function imprimirParcial(v){
+  $('#print-area').innerHTML=`<div class="tk"><h2>Barraca Jatobá</h2><div><b>Pagamento parcial</b></div><div>${esc(v.mesa)} - ${hora(new Date().toISOString())}</div><hr>`+
+    v.itens.map(i=>`<div><b>${i.quantidade}x</b> ${esc(i.nome)}</div>`).join('')+
+    `<hr><div class="big">${money(v.valor)}</div><div>Pagamento: ${esc(v.forma)}</div><div>Restante na mesa: ${money(v.restante)}</div><br></div>`;
+  window.print();
+}
+
+function escolherPartes(titulo,ordens){
+  const linhas={};
+  ordens.forEach(o=>o.order_items.forEach(i=>{(linhas[i.product_id]??={nome:i.nome_produto,its:[]}).its.push({q:i.quantidade,p:Number(i.preco_unitario)})}));
+  const ids=Object.keys(linhas),sel=Object.fromEntries(ids.map(k=>[k,0]));
+  const disp=k=>linhas[k].its.reduce((a,x)=>a+x.q,0);
+  const valorDe=k=>{let n=sel[k],v=0;for(const x of linhas[k].its){const t=Math.min(n,x.q);v+=t*x.p;n-=t;if(n<=0)break}return v};
+  const totalSel=()=>ids.reduce((a,k)=>a+valorDe(k),0);
+  return new Promise(res=>{
+    const ov=document.createElement('div');ov.className='ov';
+    ov.innerHTML=`<div class="mdl" role="dialog" aria-modal="true" aria-label="Pagar parte da conta" style="max-height:92vh;overflow:auto"><h3>${esc(titulo)}</h3><p class="mut">Escolha o que está sendo pago agora.</p>`+
+      ids.map(k=>`<div class="row" style="justify-content:space-between;align-items:center"><span>${esc(linhas[k].nome)}<br><small>${disp(k)} na conta</small></span><span class="row" style="flex-wrap:nowrap"><button class="sec mn" style="width:auto" data-m="-" data-k="${k}" aria-label="Menos ${esc(linhas[k].nome)}">−</button><b id="q${k}" style="min-width:26px;text-align:center">0</b><button class="sec mn" style="width:auto" data-m="+" data-k="${k}" aria-label="Mais ${esc(linhas[k].nome)}">+</button></span></div>`).join('')+
+      '<p class="kpi" id="tp"></p><p>Como o cliente pagou?</p>'+Object.entries(FP).map(([k,v])=>`<button class="pg" data-fp="${k}">${v}</button>`).join('')+'<button class="sec" data-fp="">Voltar</button></div>';
+    const atualiza=()=>{ids.forEach(k=>{ov.querySelector('#q'+k).textContent=sel[k]});const t=totalSel();ov.querySelector('#tp').textContent='Total desta parte: '+money(t);ov.querySelectorAll('.pg').forEach(b=>{b.disabled=!(t>0)})};
+    const tecla=e=>{if(e.key==='Escape')fim(null)};
+    const fim=v=>{document.removeEventListener('keydown',tecla);ov.remove();res(v)};
+    ov.onclick=e=>{
+      const b=e.target.closest('button');
+      if(!b){if(e.target===ov)fim(null);return}
+      if(b.dataset.m){const k=b.dataset.k;sel[k]=Math.max(0,Math.min(disp(k),sel[k]+(b.dataset.m==='+'?1:-1)));atualiza();return}
+      if('fp' in b.dataset){
+        if(!b.dataset.fp)return fim(null);
+        const ch=ids.filter(k=>sel[k]>0);if(!ch.length)return;
+        fim({forma:b.dataset.fp,valor:totalSel(),itens:ch.map(k=>({product_id:k,quantidade:sel[k]})),resumo:ch.map(k=>({nome:linhas[k].nome,quantidade:sel[k]}))});
+      }
+    };
+    document.addEventListener('keydown',tecla);
+    document.body.appendChild(ov);atualiza();ov.querySelector('button').focus();
+  });
 }
 
 function imprimirPeso(v){
