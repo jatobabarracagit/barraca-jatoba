@@ -8,7 +8,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Jatobá">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Barraca Jatobá</title>
 <link rel="icon" href="logo.png">
@@ -27,6 +27,38 @@ h2{font-size:24px;margin:22px 0 8px}
 .top small{display:block;color:var(--yellow);font-weight:800;font-size:15px;margin-top:2px}
 .top button.sec{background:transparent;color:#fff;border-color:rgba(255,255,255,.7)}
 .top nav{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.top nav button.on{background:var(--yellow);border-color:var(--yellow);color:var(--ink)}
+#menu-btn{display:none;margin-left:auto}
+#menu-btn[hidden]{display:none!important}
+.acoes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.acoes button{width:100%;padding:9px 8px}.acoes .full{grid-column:1/-1}
+label.row{flex-wrap:nowrap;align-items:flex-start}
+label.row input[type=checkbox]{flex:none;width:auto;margin-top:5px}
+input[type=file]{max-width:100%}
+button.mn{min-height:34px}
+@media(max-width:720px){
+  .pilha tr:first-child{display:none}
+  .pilha,.pilha tbody{display:block}
+  .pilha tr{display:block;border:2px solid var(--line);border-radius:12px;padding:8px 12px;margin:10px 0;background:#fff}
+  .pilha td{display:flex;justify-content:space-between;align-items:center;gap:10px;border:0;padding:5px 0;text-align:right}
+  .pilha td::before{content:attr(data-l);color:var(--mut);font-size:13px;font-weight:800;text-align:left}
+  .pilha td.nome{font-weight:800;font-size:17px;text-align:left}
+  .pilha td.nome::before,.pilha td.ac::before{content:none}
+  .pilha td.ac{justify-content:flex-end}
+  .top{flex-wrap:wrap;gap:10px;padding:8px 12px}
+  .logo{width:44px;height:44px}
+  .brand{font-size:21px}
+  .top small{font-size:13px;margin-top:0}
+  #menu-btn{display:block;flex:none;white-space:nowrap}
+  .top>div{flex:1 1 0;min-width:0}
+  .top nav{display:none;flex-basis:100%;margin-left:0}
+  .top nav.open{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:6px 0 4px}
+  .top nav button{padding:12px 8px;font-size:16px}
+  main{padding-left:12px;padding-right:12px}
+  button{min-height:42px}
+  h2{font-size:22px;margin-top:18px}
+  .kpi{font-size:26px}
+}
 .awning{height:16px;background:repeating-linear-gradient(90deg,var(--red) 0 26px,#fff 26px 52px);border-bottom:4px solid var(--green)}
 .hero{position:relative;max-width:948px;width:calc(100% - 32px);margin:16px auto 0;border-radius:16px;overflow:hidden;background:var(--dark);border-bottom:5px solid var(--yellow);box-shadow:0 4px 14px rgba(0,0,0,.18)}
 .hero img{display:block;width:100%;height:auto;aspect-ratio:2/1;max-height:320px;object-fit:cover}
@@ -85,7 +117,7 @@ body>*:not(#print-area){display:none!important}#print-area{display:block}@page{m
 </style>
 </head>
 <body>
-<header class="top"><div class="logo" role="img" aria-label="Logo Barraca Jatobá"></div><div><div class="brand">Barraca Jatobá</div><small id="sub"></small></div><nav id="nav"></nav></header>
+<header class="top"><div class="logo" role="img" aria-label="Logo Barraca Jatobá"></div><div><div class="brand">Barraca Jatobá</div><small id="sub"></small></div><button id="menu-btn" class="sec" hidden aria-expanded="false" aria-controls="nav">☰ Menu</button><nav id="nav"></nav></header>
 <div class="awning"></div>
 <section class="hero" id="hero" style="display:none"><img src="barraca-capa.jpg" width="960" height="480" alt="Foto da Barraca Jatobá ao pôr do sol, com mesas de madeira sob a árvore e as palhoças"><div><h1>Bem-vindo!</h1><p>Escolha o que quiser e faça seu pedido aqui da mesa.</p></div></section>
 <main id="app"></main>
@@ -114,7 +146,7 @@ function escolherPagamento(titulo,valor){
   });
 }
 const nm=n=>Number(n)===0?'Balcão':'Mesa '+n;
-const nav=h=>$('#nav').innerHTML=h;
+const nav=h=>{$('#nav').innerHTML=h;$('#nav').classList.remove('open');$('#menu-btn').hidden=!h};
 const foto=x=>x.foto_url?`<img class="ph" src="${esc(x.foto_url)}" alt="" loading="lazy">`:'';
 function redimensionar(file,max=800){return new Promise((ok,fail)=>{const img=new Image(),u=URL.createObjectURL(file);img.onload=()=>{const r=Math.min(1,max/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.round(img.width*r);c.height=Math.round(img.height*r);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?ok(b):fail(new Error('sem imagem')),'image/jpeg',.82)};img.onerror=()=>fail(new Error('imagem inválida'));img.src=u})}
 let tt;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',3500)}
@@ -199,11 +231,13 @@ async function staff(){
   if(!session)return login();
   const{data:me}=await sb.from('staff').select('*').maybeSingle();
   nav('<button class="sec" data-go="caixa">Caixa</button><button class="sec" data-go="novo">Novo pedido</button><button class="sec" data-go="peso">Venda por peso</button>'+(me?.role==='admin'?'<button class="sec" data-go="produtos">Produtos</button><button class="sec" data-go="faturamento">Faturamento</button><button class="sec" data-go="qr">QR codes</button><button class="sec" data-go="exportar">Exportar</button><button class="sec" data-go="registro">Registro</button>':'')+'<button class="sec" data-go="sair">Sair</button>');
+  $('#menu-btn').onclick=()=>{const o=$('#nav').classList.toggle('open');$('#menu-btn').setAttribute('aria-expanded',o?'true':'false')};
   $('#nav').onclick=e=>{const g=e.target.dataset.go;if(g==='sair')sb.auth.signOut().then(()=>location.reload());else if(g)show(g)};
+  const marcar=v=>{document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.go===v));const b=document.querySelector('#nav [data-go="'+v+'"]');$('#menu-btn').textContent='☰ '+(b?b.textContent:'Menu');$('#nav').classList.remove('open');$('#menu-btn').setAttribute('aria-expanded','false')};
   if(!me){app.innerHTML='<h2>Sem permissão</h2><p>Esse usuário não faz parte da equipe.</p>';return}
   let view='caixa';
-  const show=v=>{view=v;({caixa,novo:()=>novoPedido(()=>show('caixa')),produtos,faturamento,qr,exportar,peso:vendaPeso,registro})[v]()};
-  window.addMesa=n=>{view='novo';novoPedido(()=>show('caixa'),n)};
+  const show=v=>{view=v;marcar(v);({caixa,novo:()=>novoPedido(()=>show('caixa')),produtos,faturamento,qr,exportar,peso:vendaPeso,registro})[v]()};
+  window.addMesa=n=>{view='novo';marcar('novo');novoPedido(()=>show('caixa'),n)};
   sb.channel('pedidos').on('postgres_changes',{event:'*',schema:'public',table:'orders'},p=>{if(p.eventType==='INSERT'&&p.new?.observacao!=='Venda por peso')beep();if(view==='caixa')caixa()}).subscribe();
   setInterval(()=>{if(view==='caixa')caixa()},20000);
   show('caixa');
@@ -229,13 +263,13 @@ async function caixa(){
   aprov.filter(o=>Number(o.mesas.numero)!==0).forEach(o=>(mesas[o.mesa_id]??=[]).push(o));
   const lista=(o,edit)=>'<ul>'+o.order_items.map(i=>`<li>${i.quantidade}x ${esc(i.nome_produto)}${edit?`<button class="red mn" data-a="menos" data-id="${o.id}" data-p="${i.product_id}" aria-label="Tirar 1 ${esc(i.nome_produto)}">−</button>`:''}</li>`).join('')+'</ul>'+(o.observacao?`<p><i>Obs: ${esc(o.observacao)}</i></p>`:'');
   app.innerHTML=`<h2>Aguardando aprovação (${pend.length})</h2>`+
-    (pend.length?'<div class="grid">'+pend.map(o=>`<div class="card new"><div class="row"><b>${nm(o.mesas.numero)}</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span></div>${lista(o)}<div class="row"><b>${money(total(o.order_items))}</b><button data-a="ok" data-id="${o.id}">Gerar pedido</button><button class="red" data-a="no" data-id="${o.id}">Recusar</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido novo.</p>')+
+    (pend.length?'<div class="grid">'+pend.map(o=>`<div class="card new"><div class="row"><b>${nm(o.mesas.numero)}</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span></div>${lista(o)}<div class="row"><span class="mut">Total</span><b class="kpi" style="margin-left:auto">${money(total(o.order_items))}</b></div><div class="acoes"><button data-a="ok" data-id="${o.id}">Gerar pedido</button><button class="red" data-a="no" data-id="${o.id}">Recusar</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido novo.</p>')+
     `<h2>Pedidos do balcão (${bal.length})</h2>`+
-    (bal.length?'<div class="grid">'+bal.map(o=>`<div class="card"><div class="row"><b>Balcão</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span><b style="margin-left:auto">${money(total(o.order_items))}</b></div>${lista(o,true)}<div class="row"><button class="red" data-a="cancel" data-id="${o.id}">Cancelar pedido</button><button class="sec" data-a="re" data-id="${o.id}">Reimprimir</button><button class="yel" data-a="done" data-id="${o.id}">Concluir pedido</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido do balcão em andamento.</p>')+
+    (bal.length?'<div class="grid">'+bal.map(o=>`<div class="card"><div class="row"><b>Balcão</b><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span><b style="margin-left:auto">${money(total(o.order_items))}</b></div>${lista(o,true)}<div class="acoes"><button class="red" data-a="cancel" data-id="${o.id}">Cancelar</button><button class="sec" data-a="re" data-id="${o.id}">Reimprimir</button><button class="yel full" data-a="done" data-id="${o.id}">Concluir pedido</button></div></div>`).join('')+'</div>':'<p>Nenhum pedido do balcão em andamento.</p>')+
     '<h2>Mesas com conta aberta</h2>'+
     (Object.keys(mesas).length?'<div class="grid">'+Object.entries(mesas).map(([mid,os])=>`<div class="card"><div class="row"><h3 style="margin:0">${nm(os[0].mesas.numero)}</h3><b style="margin-left:auto">${money(totMesa(os)-abMesa(mid))}</b></div>${abHtml(mid,os)}`+
       os.map(o=>`<div class="row"><span class="tag">#${o.numero}</span><span>${hora(o.criado_em)}</span><button class="red" style="margin-left:auto;padding:4px 10px" data-a="cancel" data-id="${o.id}">Cancelar</button><button class="sec" style="padding:4px 10px" data-a="re" data-id="${o.id}">Reimprimir</button></div>${lista(o,true)}`).join('')+
-      `<div class="row"><button data-a="add" data-num="${os[0].mesas.numero}">Adicionar itens</button><button class="sec" data-a="parte" data-id="${mid}">Pagar itens</button><button class="sec" data-a="abater" data-id="${mid}">Abater valor</button><button class="yel" data-a="pay" data-id="${mid}">Fechar conta</button></div></div>`).join('')+'</div>':'<p>Nenhuma mesa com conta aberta.</p>');
+      `<div class="acoes"><button data-a="add" data-num="${os[0].mesas.numero}">Adicionar itens</button><button class="sec" data-a="parte" data-id="${mid}">Pagar itens</button><button class="sec" data-a="abater" data-id="${mid}">Abater valor</button><button class="yel" data-a="pay" data-id="${mid}">Fechar conta</button></div></div>`).join('')+'</div>':'<p>Nenhuma mesa com conta aberta.</p>');
   app.onclick=async e=>{
     const b=e.target.closest('button');if(!b||!b.dataset.a)return;
     if(b.dataset.a==='add')return window.addMesa(b.dataset.num);
@@ -373,8 +407,8 @@ async function produtos(abrirCats){
     c.data.map(x=>`<tr><td><input value="${esc(x.nome)}" data-cf="nome" data-id="${x.id}" maxlength="40"></td><td><input type="number" value="${esc(x.ordem??0)}" data-cf="ordem" data-id="${x.id}" style="width:80px"></td><td><input type="checkbox" style="width:auto" data-cf="ativo" data-id="${x.id}" ${x.ativo?'checked':''}></td><td>${cont[x.id]?`<small>${cont[x.id]} produto(s)</small>`:`<button class="red" style="padding:3px 10px" data-a="delcat" data-id="${x.id}">Excluir</button>`}</td></tr>`).join('')+
     '</table></div><div class="row"><input id="cn" placeholder="Nova categoria (ex.: Doces)" maxlength="40"><button id="addcat">Adicionar categoria</button></div></details>';
   app.innerHTML=`<h2 id="ft">Novo produto</h2><div class="card"><div class="grid"><input id="n" placeholder="Nome"><select id="c">${c.data.map(x=>`<option value="${x.id}">${esc(x.nome)}${x.ativo?'':' (oculta)'}</option>`).join('')}</select><input id="pr" type="number" step="0.01" min="0" placeholder="Preço (R$)"><input id="d" placeholder="Descrição (opcional)"></div><div class="row"><label for="f"><b>Foto</b> (opcional)</label><input id="f" type="file" accept="image/*" style="width:auto"><img id="pv" class="th" alt="" style="display:none;width:64px;height:64px"><button type="button" class="red" id="rf" style="display:none">Remover foto</button></div><label class="row"><input id="pp" type="checkbox" style="width:auto"> Vendido por peso (o preço é por kg; aparece só na aba Venda por peso)</label><label class="row"><input id="ce" type="checkbox" style="width:auto"> Controlar estoque deste produto</label><div class="row"><button id="add">Adicionar produto</button><button class="sec" id="cancel" style="display:none">Cancelar</button></div></div>`+
-    catsHtml+'<h2>Produtos</h2><div style="overflow-x:auto"><table><tr><th>Produto</th><th>Categoria</th><th>Preço</th><th>Estoque</th><th>Ativo</th><th></th></tr>'+
-    p.data.map(x=>`<tr><td>${x.foto_url?`<img class="th" src="${esc(x.foto_url)}" alt="">`:''}${esc(x.nome)}</td><td>${esc(cn[x.category_id])}</td><td><input type="number" step="0.01" min="0" value="${x.preco}" data-f="preco" data-id="${x.id}" style="width:100px">${x.por_peso?' /kg':''}</td><td>${x.controla_estoque?`${x.estoque_atual} <button class="sec" style="padding:3px 10px" data-a="est" data-id="${x.id}">+ Entrada</button>`:'-'}</td><td><input type="checkbox" style="width:auto" data-f="ativo" data-id="${x.id}" ${x.ativo?'checked':''}></td><td><button class="sec" style="padding:3px 10px" data-a="edit" data-id="${x.id}">Editar</button></td></tr>`).join('')+'</table></div>';
+    catsHtml+'<h2>Produtos</h2><div style="overflow-x:auto"><table class="pilha"><tr><th>Produto</th><th>Categoria</th><th>Preço</th><th>Estoque</th><th>Ativo</th><th></th></tr>'+
+    p.data.map(x=>`<tr><td class="nome">${x.foto_url?`<img class="th" src="${esc(x.foto_url)}" alt="">`:''}${esc(x.nome)}</td><td data-l="Categoria">${esc(cn[x.category_id])}</td><td data-l="Preço"><span><input type="number" step="0.01" min="0" value="${x.preco}" data-f="preco" data-id="${x.id}" style="width:100px">${x.por_peso?' /kg':''}</span></td><td data-l="Estoque">${x.controla_estoque?`<span>${x.estoque_atual} <button class="sec" style="padding:3px 10px" data-a="est" data-id="${x.id}">+ Entrada</button></span>`:'-'}</td><td data-l="Ativo"><input type="checkbox" style="width:auto" data-f="ativo" data-id="${x.id}" ${x.ativo?'checked':''}></td><td class="ac"><button class="sec" style="padding:3px 10px" data-a="edit" data-id="${x.id}">Editar</button></td></tr>`).join('')+'</table></div>';
   if(abrirCats)$('#cats').open=true;
   $('#pp').onchange=()=>{const o=$('#pp').checked;if(o)$('#ce').checked=false;$('#ce').disabled=o;$('#pr').placeholder=o?'Preço por kg (R$)':'Preço (R$)'};
   $('#f').onchange=()=>{const a=$('#f').files[0];if(a){$('#pv').src=URL.createObjectURL(a);$('#pv').style.display='';$('#rf').style.display='none';removeFoto=false}};
@@ -605,7 +639,7 @@ async function registro(){
   if(error){app.innerHTML='<h2>Registro de ações</h2><div class="card"><p>Não foi possível carregar o registro. Confira se a atualização de segurança do banco de dados foi feita.</p></div>';return}
   const dh=d=>new Date(d).toLocaleString('pt-BR');
   app.innerHTML='<h2>Registro de ações</h2><p class="mut">As últimas 200 ações importantes: cancelamentos, itens retirados, recusas, vendas por peso e fechamentos de conta.</p>'+
-    (data.length?'<div style="overflow-x:auto"><table><tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Pedido</th><th>Detalhe</th></tr>'+data.map(r=>`<tr><td>${dh(r.criado_em)}</td><td>${esc(r.usuario_nome||'-')}</td><td>${esc(r.acao)}</td><td>${r.pedido_numero?'#'+esc(r.pedido_numero):'-'}</td><td>${esc(r.detalhe||'')}</td></tr>`).join('')+'</table></div>':'<div class="card"><p>Nenhuma ação registrada ainda.</p></div>');
+    (data.length?'<div style="overflow-x:auto"><table class="pilha"><tr><th>Ação</th><th>Quando</th><th>Quem</th><th>Pedido</th><th>Detalhe</th></tr>'+data.map(r=>`<tr><td class="nome">${esc(r.acao)}</td><td data-l="Quando">${dh(r.criado_em)}</td><td data-l="Quem">${esc(r.usuario_nome||'-')}</td><td data-l="Pedido">${r.pedido_numero?'#'+esc(r.pedido_numero):'-'}</td><td data-l="Detalhe">${esc(r.detalhe||'')}</td></tr>`).join('')+'</table></div>':'<div class="card"><p>Nenhuma ação registrada ainda.</p></div>');
 }
 
 async function exportar(){
